@@ -1,14 +1,17 @@
 # Famliy
+Two visible Android apps: Child and Parent.
 
-Two Android applications connected through an AWS backend:
-- **Child**: transparent child-facing app for location sharing with permission and SOS.
-- **Parent**: guardian dashboard for paired-device status, SOS, location, reports, and schedules.
+## Child app
+- Location permission flow and SOS entry point.
+- Notification Listener permission: stores notification app package, timestamp and count only; it does not read message text, notification titles, OTPs or message bodies.
+- Usage Access permission: displays today's foreground duration per app through Android UsageStatsManager.
+- Both special permissions are explicitly enabled by the device user in Android Settings.
 
-## Current status
-This is the first source-code scaffold. The two Android app modules are present. API authentication, AWS deployment, device pairing, background location, usage reporting, schedules, and alert delivery are not implemented yet.
+## Backend status
+AWS authentication, device pairing, secure synchronization, alerts and schedules are not connected yet.
 
 ## Build
-Open this project in Android Studio with JDK 17 and Android SDK 35, then build the `child` and `parent` app configurations.
+Android Studio, JDK 17, Android SDK 35.
 
-## Privacy and safety
-The child app remains visible. Location sharing requires Android runtime permission and is disclosed. Notification metadata is limited to app name/time/count. No message content, OTPs, covert sensors, hidden operation, keylogging, or remote file collection.
+## Privacy
+The child app remains visible. No hidden operation, covert sensors, keylogging, message-body collection, or remote file harvesting.
