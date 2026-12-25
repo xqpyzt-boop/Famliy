@@ -46,6 +46,7 @@ import com.famliy.shared.GeoPoint
 import com.famliy.shared.arabicAgo
 import com.famliy.shared.arabicDuration
 import com.famliy.shared.normalizedPhone
+import java.util.Locale
 
 class ParentActions(
     val signIn: (String, String) -> Unit,
@@ -169,7 +170,7 @@ private fun Children(ui: ParentUi, canNotify: Boolean, runsInBackground: Boolean
         OutlinedButton(onClick = { adding = true }, enabled = children != null, modifier = Modifier.fillMaxWidth()) { Text("إضافة طفل") }
     }
     Text(
-        "عند إغلاق التطبيق قد يتأخر تنبيه SOS 15 دقيقة أو أكثر. الاتصال الهاتفي هو الأسرع دائماً.",
+        "يرنّ تنبيه SOS كالمنبّه حتى والهاتف صامت. وعند إغلاق التطبيق قد يتأخر 15 دقيقة أو أكثر، فالاتصال الهاتفي هو الأسرع دائماً.",
         style = MaterialTheme.typography.bodyMedium,
     )
     TextButton(onClick = actions.signOut) { Text("تسجيل الخروج (${ui.email})") }
@@ -291,10 +292,10 @@ private fun SosCards(child: ChildStatus, ui: ParentUi, actions: ParentActions) =
 
 @Composable
 private fun Position(point: GeoPoint, now: Long, actions: ParentActions) {
-    val accuracy = point.accuracyM?.let { "، بدقة ${it.toInt()} متر تقريباً" }.orEmpty()
+    val accuracy = point.accuracyM?.let { "، بدقة ${it.toInt()} م تقريباً" }.orEmpty()
     Text("آخر موقع ${arabicAgo(point.recordedAt, now)}$accuracy")
     Text(
-        "${point.latitude}, ${point.longitude}",
+        String.format(Locale.ROOT, "%.5f, %.5f", point.latitude, point.longitude),
         style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
     )
     Button(onClick = { actions.openMap(point) }) { Text("فتح على الخريطة") }

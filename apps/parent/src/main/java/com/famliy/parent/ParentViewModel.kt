@@ -58,7 +58,7 @@ class ParentViewModel(application: Application) : AndroidViewModel(application) 
 
     fun signUp(email: String, password: String) = act {
         if (api.signUp(email, password)) null
-        else "أُنشئ الحساب. افتح رسالة التأكيد في بريدك، ثم سجّل الدخول."
+        else "أُنشئ الحساب. اضغط رابط التأكيد في بريدك، ثم سجّل الدخول هنا. لا تقلق إن فتح الرابط صفحة لا تعمل، فالتأكيد يكون قد تم."
     }
 
     fun signOut() {

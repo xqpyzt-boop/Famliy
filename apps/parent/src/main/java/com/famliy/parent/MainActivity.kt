@@ -75,6 +75,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        SosNotifier.seen(this)
+    }
+
+    /** Called for every touch. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        SosNotifier.seen(this)
+    }
+
     private fun readPermissions() {
         canNotify = SosNotifier.canNotify(this)
         runsInBackground = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
