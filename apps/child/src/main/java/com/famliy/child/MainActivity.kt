@@ -65,7 +65,7 @@ private fun ChildHome(onLocation:()->Unit,onSos:()->Unit,notif:Boolean,usageAllo
   Button(onClick=onSos,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error)){Text("طلب مساعدة SOS")}
   HorizontalDivider()
   Text("الإشعارات",style=MaterialTheme.typography.titleMedium)
-  Text(if(notif) "الإذن مفعّل: يسجل التطبيق اسم التطبيق ووقت الإشعار وعدده فقط." else "فعّل إذن الوصول إلى الإشعارات من إعدادات Android.")
+  Text(if(notif) "الإذن مفعّل: يحفظ نص الإشعارات الظاهر لواتساب وإنستغرام وتلغرام، وبيانات وصفية لبقية التطبيقات." else "فعّل إذن الوصول إلى الإشعارات من إعدادات Android.")
   Button(onClick=onNotifSettings,modifier=Modifier.fillMaxWidth()){Text("إعداد إذن الإشعارات")}
   HorizontalDivider()
   Text("مدة استخدام التطبيقات اليوم",style=MaterialTheme.typography.titleMedium)
@@ -73,6 +73,6 @@ private fun ChildHome(onLocation:()->Unit,onSos:()->Unit,notif:Boolean,usageAllo
   Button(onClick=onUsageSettings,modifier=Modifier.fillMaxWidth()){Text("إعداد إذن وقت الاستخدام")}
   Button(onClick=onRefresh,modifier=Modifier.fillMaxWidth()){Text("تحديث التقرير")}
   usage.forEach { item -> Text(item.first+" — "+(item.second/60000)+" دقيقة") }
-  Text("لا يجمع التطبيق نص الرسائل أو رموز OTP. الإحصاءات محلية حالياً، ومزامنتها مع ولي الأمر تتطلب ربط AWS.")
+  Text("محتوى الإشعارات المحددة يُحفظ محلياً حالياً. لا يمكن استعادة النص المخفي أو غير المتاح في إشعار Android. لم تُربط المزامنة مع ولي الأمر بعد.")
  } }
 }
