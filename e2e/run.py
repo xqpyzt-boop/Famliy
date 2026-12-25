@@ -150,10 +150,17 @@ def tap(wanted, seconds=60, scroll=True):
 
 
 def keyboard_open():
-    return re.search(r"type=ime frame=\S+ visible=true", shell("dumpsys window", check=False)) is not None
+    return "mInputShown=true" in shell("dumpsys input_method", check=False)
 
 
-def type_into(label, value):
+def close_keyboard():
+    """The way a person does it. On a small phone it covers half of the screen."""
+    if keyboard_open():
+        shell("input keyevent 4")
+        time.sleep(1)
+
+
+def type_into(label, value, close=True):
     tap(label)
     time.sleep(1.5)
     shell(f"input text '{value}'")
@@ -162,6 +169,8 @@ def type_into(label, value):
     # A password is shown as dots, so only its length can be compared.
     if not any(text == value or (text and len(text) == len(value) and set(text) == {"•"}) for text in typed):
         raise Failure(f"typed {value!r} into «{label}», but the fields show {typed}")
+    if close:
+        close_keyboard()
 
 
 def open_app(package):
@@ -267,7 +276,13 @@ def diagnostics(server_log):
     wanted = re.compile(r"last location=|provider:|famliy", re.IGNORECASE)
     location = [line.strip() for line in shell("dumpsys location", check=False).splitlines() if wanted.search(line)]
     pids = shell(f"pidof {CHILD}; pidof {PARENT}", check=False).split()
-    log = [run("adb", "logcat", "-d", "-v", "time", "-t", "80", f"--pid={pid}", check=False) for pid in pids]
+    noise = re.compile(r"EGL_emulation|ImeTracker|InsetsController|InputMethodManager|FrameTracker")
+    log = [
+        line
+        for pid in pids
+        for line in run("adb", "logcat", "-d", "-v", "time", "-t", "500", f"--pid={pid}", check=False).splitlines()
+        if not noise.search(line)
+    ][-80:]
     system = run("adb", "logcat", "-d", "-v", "time", "-t", "3000", "ActivityManager:W", "ActivityTaskManager:W", "*:S", check=False)
     return "\n".join([
         "SERVER", *server_log.read_text(encoding="utf-8").splitlines()[-25:],
@@ -299,7 +314,7 @@ def prepare():
     for file in files:
         run("psql", "-q", "-v", "ON_ERROR_STOP=1", "-d", DATABASE, "-f", str(file))
 
-    # The size of a common phone, instead of the emulator's tiny default.
+    # About the size of a phone, instead of the emulator's tiny default. Android may cut the height.
     shell("wm size 1080x2340; wm density 420")
     shell("svc power stayon true; input keyevent 82")
     shell("settings put global hide_error_dialogs 1; settings put secure autofill_service null")
@@ -370,7 +385,9 @@ def story():
     with step("The child's phone is paired"):
         shell("pm clear " + CHILD)
         open_app(CHILD)
-        type_into("رمز الاقتران", code.lower())
+        type_into("رمز الاقتران", code.lower(), close=False)
+        if screen().find("ربط الهاتف") is None:
+            close_keyboard()
         tap("ربط الهاتف")
         wait_for("مرحباً Ahmed")
         wait_for("اتصل بولي الأمر")
