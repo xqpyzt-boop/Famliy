@@ -39,4 +39,4 @@ JDK 17 وAndroid SDK 35 وGradle 8.9. ضع رابط مشروع Supabase ومفت
 gradle :shared:test :apps:child:testDebugUnitTest :apps:child:assembleDebug :apps:parent:assembleDebug
 ```
 
-يبني GitHub Actions التطبيقين ويختبرهما ويفتحهما على محاكي Android 15 مع كل تعديل، وتجد ملفات APK في نتيجة التشغيل باسم `famliy-debug-apks`.
+يبني GitHub Actions التطبيقين مع كل طلب دمج (`.github/workflows/android-build.yml`)، وتجد ملفات APK في نتيجة التشغيل الناجحة باسم `famliy-debug-apks`.

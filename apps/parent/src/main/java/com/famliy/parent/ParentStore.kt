@@ -11,12 +11,14 @@ import com.famliy.shared.SupabaseClient
 class ParentStore(context: Context) : SessionStore {
     private val prefs = context.applicationContext.getSharedPreferences("famliy_parent", Context.MODE_PRIVATE)
 
-    override fun load(): Session? = Session(
-        accessToken = prefs.getString("access_token", null) ?: return null,
-        refreshToken = prefs.getString("refresh_token", null) ?: return null,
-        expiresAt = prefs.getLong("expires_at", 0L),
-        email = prefs.getString("email", null).orEmpty(),
-    )
+    override fun load(): Session? {
+        return Session(
+            accessToken = prefs.getString("access_token", null) ?: return null,
+            refreshToken = prefs.getString("refresh_token", null) ?: return null,
+            expiresAt = prefs.getLong("expires_at", 0L),
+            email = prefs.getString("email", null).orEmpty(),
+        )
+    }
 
     override fun save(session: Session?) {
         // Written before returning: a refresh token works once, so losing the new one signs the parent out.
