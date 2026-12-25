@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config>
+        <trust-anchors>
+            <!-- Created by e2e/certificates.sh for each run and never committed. -->
+            <certificates src="@raw/e2e_ca"/>
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,14 @@
+.gradle/
+.idea/
+.kotlin/
+build/
+local.properties
+*.iml
+*.jks
+*.keystore
+__pycache__/
+/build.log
+/live.log
+/screenshots/
+/e2e/build/
+/e2e/res/raw/

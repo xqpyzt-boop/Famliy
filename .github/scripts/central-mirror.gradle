@@ -1,0 +1,7 @@
+// Maven Central sometimes refuses downloads to GitHub's shared addresses. build.sh then repeats the
+// build with this script, which puts Google's copy of it in front of the project's repositories.
+beforeSettings { settings ->
+    def mirror = { maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' } }
+    settings.pluginManagement { repositories(mirror) }
+    settings.dependencyResolutionManagement { repositories(mirror) }
+}
