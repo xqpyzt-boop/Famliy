@@ -168,8 +168,14 @@ def type_into(label, value):
 
 
 def open_app(package):
-    shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {package}/.MainActivity")
-    time.sleep(1.5)
+    for _ in range(4):
+        shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {package}/.MainActivity")
+        time.sleep(1.5)
+        if front_app() == package:
+            return
+        shell("input keyevent 4")  # A page of Android's settings was left open on top of the app.
+        time.sleep(1)
+    raise Failure(f"{package} does not come to the front; {front_app()} is there")
 
 
 def front_app():
@@ -430,7 +436,9 @@ def story():
         time.sleep(4)
         for number in (1, 2):
             shell(f"cmd notification post -t Title e2e{number} 'private words'")
-        time.sleep(2)
+        # Long enough on screen to count as at least one minute of use.
+        open_app(PARENT)
+        time.sleep(45)
         open_app(CHILD)
         tap("إرسال الآن")
         wait_query("select notification_count >= 2 from app_activity where package_name = 'com.android.shell'", "t", 30, "notification count")
@@ -439,7 +447,8 @@ def story():
             raise Failure("notification text reached the server")
         open_app(PARENT)
         wait_for("Famliy Parent")
-        wait_for("com.android.shell")
+        # Android reveals the name of an app to those that may read its notifications.
+        wait_for(re.compile(r"^(Shell|com\.android\.shell)$"))
         snapshot("Parent: activity")
 
     with step("SOS pressed without a connection arrives later with its true time") as details:

@@ -10,19 +10,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationManager
 import android.os.Build
+import android.os.CancellationSignal
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.famliy.shared.AppActivity
 import com.famliy.shared.GeoPoint
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.Task
-import com.google.android.gms.tasks.Tasks
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.concurrent.TimeUnit
 
 /** Reads permissions, app usage and position from Android. */
 class DeviceReader(context: Context) {
@@ -99,48 +99,54 @@ class DeviceReader(context: Context) {
     }
 
     /**
-     * Starts looking for the position now and returns a function that waits for the result. The
-     * function blocks for up to the given number of seconds, so call it from a background thread.
-     * It returns null when there is no permission or no fix.
-     *
-     * The two parts are separate for SOS: the search has to begin while the app is on screen, and
-     * its result is still the right one if the alert can only be sent much later.
+     * Starts looking for the position at once, without waiting for it. For SOS the search has to
+     * begin while the app is on screen, and its result is still the right one if the alert can
+     * only be sent much later. Without permission the search ends immediately with nothing.
      */
     @SuppressLint("MissingPermission")
-    fun startLocating(): (timeoutSeconds: Long) -> GeoPoint? {
-        if (!hasLocation) return { null }
-        val client = LocationServices.getFusedLocationProviderClient(context)
+    fun startLocating(): PositionSearch {
+        if (!hasLocation) return PositionSearch(sourcesLeft = 0)
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        val search = PositionSearch(sourcesLeft = providers.size + 1)
+
+        val google = LocationServices.getFusedLocationProviderClient(context)
         val request = CurrentLocationRequest.Builder()
             .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
-            .setMaxUpdateAgeMillis(30_000)
             .setDurationMillis(SEARCH_SECONDS * 1000)
             .build()
-        // Google Play services reports a missing service, a revoked permission and a timeout
-        // through several exception types. All of them mean the same here: no position.
-        val lastKnown = runCatching { client.lastLocation }.getOrNull()
-        val fresh = runCatching { client.getCurrentLocation(request, null) }.getOrNull()
-        return { timeoutSeconds ->
-            // An older fix is used only if it is recent enough not to mislead.
-            val location = fresh?.let { waitFor(it, timeoutSeconds) }
-                ?: lastKnown?.let { waitFor(it, 3) }?.takeIf { System.currentTimeMillis() - it.time < MAX_FIX_AGE_MS }
-            location?.let {
-                GeoPoint(
-                    latitude = it.latitude,
-                    longitude = it.longitude,
-                    accuracyM = if (it.hasAccuracy()) it.accuracy.toDouble() else null,
-                    recordedAt = it.time,
-                )
+        google.lastLocation.addOnSuccessListener { rememberRecent(search, it) }
+        // Fails at once on a phone without Google Play services.
+        google.getCurrentLocation(request, null).addOnCompleteListener {
+            search.answer(if (it.isSuccessful) it.result?.toGeoPoint() else null)
+        }
+        for (provider in providers) {
+            try {
+                rememberRecent(search, manager.getLastKnownLocation(provider))
+                LocationManagerCompat.getCurrentLocation(
+                    manager, provider, null as CancellationSignal?, ContextCompat.getMainExecutor(context),
+                ) { search.answer(it?.toGeoPoint()) }
+            } catch (_: SecurityException) {
+                search.answer(null) // Satellites need the precise permission.
+            } catch (_: IllegalArgumentException) {
+                search.answer(null) // This phone has no such source.
             }
         }
+        return search
     }
 
-    private fun waitFor(search: Task<Location>, seconds: Long): Location? =
-        runCatching { Tasks.await(search, seconds, TimeUnit.SECONDS) }.getOrNull()
+    /** An older position is used only if it is recent enough not to mislead. */
+    private fun rememberRecent(search: PositionSearch, location: Location?) {
+        if (location != null && System.currentTimeMillis() - location.time < MAX_AGE_MS) search.remember(location.toGeoPoint())
+    }
+
+    private fun Location.toGeoPoint() =
+        GeoPoint(latitude, longitude, if (hasAccuracy()) accuracy.toDouble() else null, recordedAt = time)
 
     companion object {
         /** A first satellite fix can take this long outdoors; indoors a longer wait rarely helps. */
         const val SEARCH_SECONDS = 45L
-        private const val MAX_FIX_AGE_MS = 5 * 60_000L
+        private const val MAX_AGE_MS = 5 * 60_000L
 
         // UsageEvents.Event constants; the last two were given names only in API 28 and 29.
         private const val EVENT_RESUMED = 1

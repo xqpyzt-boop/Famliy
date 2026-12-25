@@ -17,7 +17,6 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.famliy.shared.ApiException
-import com.famliy.shared.GeoPoint
 import java.io.IOException
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
@@ -49,7 +48,7 @@ object ChildSync {
                 )
             }
             if (store.locationSharing) {
-                val point = device.startLocating()(20)
+                val point = device.startLocating().best(20)
                 // The switch may have been turned off while waiting for the position.
                 if (point != null && store.locationSharing) childApi.reportLocation(token, point)
             }
@@ -75,7 +74,7 @@ object ChildSync {
     }
 
     /** The search for the position where SOS was pressed, kept until that alert is complete. */
-    val sosPosition = AtomicReference<((timeoutSeconds: Long) -> GeoPoint?)?>()
+    val sosPosition = AtomicReference<PositionSearch?>()
 
     /** Runs as a job so the alert still goes out if the app is closed or the network is down. */
     fun startSos(context: Context) {
@@ -108,14 +107,17 @@ class SosWorker(context: Context, params: WorkerParameters) : Worker(context, pa
         val token = store.token ?: return Result.failure()
         val triggeredAt = inputData.getLong(TRIGGERED_AT, System.currentTimeMillis())
         // Missing only when Android restarted the app since the button was pressed.
-        val position = ChildSync.sosPosition.get() ?: DeviceReader(applicationContext).startLocating()
+        val search = ChildSync.sosPosition.get() ?: DeviceReader(applicationContext).startLocating()
         return try {
             // The alert goes first, without waiting for a position.
             val id = childApi.sendSos(token, triggeredAt, point = null)
             store.setSos(SosState.SENT, id)
-            val point = position(DeviceReader.SEARCH_SECONDS) ?: DeviceReader(applicationContext).startLocating()(20)
-            if (point != null) childApi.sendSos(token, triggeredAt, point)
-            ChildSync.sosPosition.compareAndSet(position, null)
+            // Then a rough position as soon as there is one, and a precise one when it is found.
+            val first = search.first(DeviceReader.SEARCH_SECONDS)
+            if (first != null) childApi.sendSos(token, triggeredAt, first)
+            val best = search.best(DeviceReader.SEARCH_SECONDS)
+            if (best != null && best != first) childApi.sendSos(token, triggeredAt, best)
+            ChildSync.sosPosition.compareAndSet(search, null)
             Result.success()
         } catch (e: IOException) {
             if (e is ApiException && e.code == "device_not_paired") {

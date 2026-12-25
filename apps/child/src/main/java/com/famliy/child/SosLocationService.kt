@@ -23,7 +23,7 @@ class SosLocationService : Service() {
             stopSelf(startId)
         } else {
             thread(name = "sos-position") {
-                search(DeviceReader.SEARCH_SECONDS)
+                search.best(DeviceReader.SEARCH_SECONDS)
                 stopSelf(startId)
             }
         }

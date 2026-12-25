@@ -11,14 +11,26 @@ echo "::endgroup::"
 
 # The e2e builds are only for the emulator test in smoke.sh. The debug builds are the ones to install.
 bash e2e/certificates.sh
-if ! gradle --no-daemon --stacktrace :shared:test :apps:child:testDebugUnitTest \
-    :apps:child:assembleDebug :apps:parent:assembleDebug \
-    :apps:child:assembleE2e :apps:parent:assembleE2e 2>&1 | tee build.log; then
-    # Shown on the run's summary page, so the cause is visible without opening the log.
-    grep -E '^e: |What went wrong|^> |FAILED' build.log | grep -vE '^> (Task|Configure)' \
-        | head -10 | sed 's/^/::error::/' || true
+build() {
+    gradle --no-daemon --stacktrace :shared:test :apps:child:testDebugUnitTest \
+        :apps:child:assembleDebug :apps:parent:assembleDebug \
+        :apps:child:assembleE2e :apps:parent:assembleE2e 2>&1 | tee build.log
+}
+attempt=1
+until build; do
+    # The library servers sometimes refuse a download. Anything else is a real fault.
+    if [ "$attempt" -lt 3 ] && grep -q 'Could not \(resolve\|download\|GET\|HEAD\)' build.log; then
+        attempt=$((attempt + 1))
+        echo "Downloading a library failed. Attempt $attempt in 30 seconds."
+        sleep 30
+        continue
+    fi
+    # Shown on the run's page, so the cause is visible without opening the log.
+    cause="$(grep -E -A 4 '^e: |What went wrong|FAILED$' build.log | head -60 || true)"
+    cause="${cause//'%'/%25}"
+    echo "::error title=Build::${cause//$'\n'/%0A}"
     exit 1
-fi
+done
 
 # A paused or unreachable project should be noticed, but should not stop a build.
 setting() { sed -n "s/^famliy\.$1=//p" gradle.properties; }
