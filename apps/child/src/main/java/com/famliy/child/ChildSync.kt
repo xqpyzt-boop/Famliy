@@ -119,13 +119,14 @@ class SosWorker(context: Context, params: WorkerParameters) : Worker(context, pa
         fun report(state: SosState, id: String? = store.sosId) {
             if (store.sosAt == triggeredAt) store.setSos(state, id)
         }
-        // Missing only when Android restarted the app since the button was pressed.
-        val search = ChildSync.sosPosition.get() ?: DeviceReader(applicationContext).startLocating()
+        // Null only when Android restarted the app since the button was pressed.
+        val started = ChildSync.sosPosition.get()
         return try {
             // The alert goes first, without waiting for a position. Sending it twice is safe: the
             // server recognises the same press by its time.
             report(SosState.SENT, childApi.sendSos(token, triggeredAt, point = null))
             // Then a rough position as soon as there is one, and a precise one when it is found.
+            val search = started ?: DeviceReader(applicationContext).startLocating()
             val first = search.first(DeviceReader.SEARCH_SECONDS)
             if (first != null) childApi.sendSos(token, triggeredAt, first)
             val best = search.best(DeviceReader.SEARCH_SECONDS)
