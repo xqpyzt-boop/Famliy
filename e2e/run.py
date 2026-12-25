@@ -25,6 +25,9 @@ LATITUDE, LONGITUDE = "33.3152", "44.3661"
 CALLER = "5550100"
 DUMP = "/data/local/tmp/e2e.xml"
 
+# Set while the apps are meant to reach the server. They do so through the cable (adb reverse).
+online = threading.Event()
+
 report = []  # (passed, title, detail)
 screens = []  # (title, what was on screen)
 
@@ -38,12 +41,10 @@ def run(*command, check=True, timeout=120, **options):
         result = subprocess.run(
             command, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, **options
         )
-        # The emulator sometimes drops its connection for a moment. The command has not run then, and
-        # the apps have lost their way to the server.
+        # The emulator sometimes drops its connection for a moment. The command has not run then.
         if not re.search(r"^(adb|error): (device offline|no devices|device .* not found)", result.stderr, re.MULTILINE):
             break
-        time.sleep(2)
-        subprocess.run(["adb", "wait-for-device", "reverse", f"tcp:{PORT}", f"tcp:{PORT}"], capture_output=True, timeout=60)
+        time.sleep(3)
     if check and result.returncode:
         raise Failure(f"{' '.join(command)}\n{(result.stdout + result.stderr)[-1500:]}")
     return result.stdout
@@ -238,6 +239,14 @@ def call_state():
     return max(re.findall(r"mCallState=(\d)", shell("dumpsys telephony.registry", check=False)), default="unknown")
 
 
+def answered():
+    """Presses the button of a headset, which answers a call, and tells whether it did."""
+    if call_state() == "1":
+        shell("input keyevent 79")
+        time.sleep(1)
+    return call_state() == "2"
+
+
 def wait_until(condition, seconds, problem):
     deadline = time.monotonic() + seconds
     while not condition():
@@ -376,7 +385,6 @@ def prepare():
     shell("svc power stayon true; input keyevent 82")
     shell("settings put global hide_error_dialogs 1; settings put secure autofill_service null")
     shell("cmd location set-location-enabled true", check=False)
-    run("adb", "reverse", f"tcp:{PORT}", f"tcp:{PORT}")
     for app in ("child", "parent"):
         run("adb", "uninstall", f"com.famliy.{app}", check=False)
         run("adb", "install", str(ROOT / f"apps/{app}/build/outputs/apk/e2e/{app}-e2e.apk"))
@@ -386,14 +394,18 @@ def prepare():
     if "OK" not in run("adb", "emu", "geo", "fix", LONGITUDE, LATITUDE):
         raise Failure("the emulator does not accept a position")
 
-    def report_position():
+    def keep_alive():
+        """Repeats the position, and the way to the server, which is lost whenever the connection drops."""
         while True:
             with contextlib.suppress(Failure, subprocess.TimeoutExpired):
                 run("adb", "emu", "geo", "fix", LONGITUDE, LATITUDE, check=False)
+                if online.is_set():
+                    run("adb", "reverse", f"tcp:{PORT}", f"tcp:{PORT}", check=False)
             time.sleep(2)
 
-    threading.Thread(target=report_position, daemon=True).start()
-    time.sleep(3)
+    online.set()
+    threading.Thread(target=keep_alive, daemon=True).start()
+    time.sleep(5)
 
 
 def story():
@@ -552,10 +564,10 @@ def story():
     with step("SOS pressed without a connection arrives later with its true time") as details:
         open_app(CHILD)
         wait_for("طلب مساعدة SOS")
-        # The test's server is reached through the cable, which works in airplane mode too.
         shell("cmd connectivity airplane-mode enable")
-        run("adb", "reverse", "--remove", f"tcp:{PORT}")
+        online.clear()  # The cable works in airplane mode too.
         time.sleep(3)
+        run("adb", "reverse", "--remove-all", check=False)
         tap("طلب مساعدة SOS")
         time.sleep(2)
         open_app(CHILD)
@@ -563,7 +575,7 @@ def story():
         time.sleep(20)
         if query("select count(*) from sos_alerts") != "1":
             raise Failure("the alert was sent without a connection")
-        run("adb", "reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+        online.set()
         shell("cmd connectivity airplane-mode disable")
         seconds = wait_query("select count(*) from sos_alerts", "2", 120, "delayed SOS alert")
         age = float(query("select extract(epoch from now() - max(created_at)) from sos_alerts"))
@@ -607,8 +619,7 @@ def story():
             wait_until(lambda: call_state() == "1", 20, "the call did not arrive")
             if not alarm_sounds():
                 raise Failure("there was no alarm when the call arrived")
-            shell("input keyevent 5")
-            wait_until(lambda: call_state() == "2", 20, "the call was not answered")
+            wait_until(answered, 30, "the call was not answered")
             wait_until(lambda: not alarm_sounds(), 10, "the alarm goes on during the call")
             if notifications(PARENT) != ["Ahmed يطلب المساعدة"]:
                 raise Failure(f"the shade has {notifications(PARENT)}")
