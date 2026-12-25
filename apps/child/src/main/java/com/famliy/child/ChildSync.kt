@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference
 object ChildSync {
     private const val PERIODIC = "famliy_sync"
     private const val SOS = "famliy_sos"
+    private const val SOS_ONLINE = "famliy_sos_online"
     private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     /** Returns null on success, or what went wrong. */
@@ -76,20 +77,26 @@ object ChildSync {
     /** The search for the position where SOS was pressed, kept until that alert is complete. */
     val sosPosition = AtomicReference<PositionSearch?>()
 
-    /** Runs as a job so the alert still goes out if the app is closed or the network is down. */
+    /**
+     * Two jobs send the alert, because jobs also run once the app is closed. The first starts at
+     * once: Android can take a working connection for a dead one and hold back a job that asks for
+     * a connection. The second starts as soon as a lost connection is back.
+     */
     fun startSos(context: Context) {
         val now = System.currentTimeMillis()
         val device = DeviceReader(context)
         sosPosition.set(device.startLocating())
         if (device.hasLocation) SosLocationService.start(context)
         ChildStore(context).startSos(now)
-        val request = OneTimeWorkRequestBuilder<SosWorker>()
-            .setInputData(workDataOf(SosWorker.TRIGGERED_AT to now))
-            .setConstraints(online)
-            .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
-            .apply { if (Build.VERSION.SDK_INT >= 31) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(SOS, ExistingWorkPolicy.REPLACE, request)
+        for ((name, needs) in listOf(SOS to Constraints.NONE, SOS_ONLINE to online)) {
+            val request = OneTimeWorkRequestBuilder<SosWorker>()
+                .setInputData(workDataOf(SosWorker.TRIGGERED_AT to now))
+                .setConstraints(needs)
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
+                .apply { if (Build.VERSION.SDK_INT >= 31) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(name, ExistingWorkPolicy.REPLACE, request)
+        }
     }
 }
 
@@ -97,7 +104,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
     override fun doWork(): Result {
         SharingNotice.update(applicationContext)
         val error = ChildSync.run(applicationContext)
-        return if (error != null && error !is ApiException) Result.retry() else Result.success()
+        // A few quick retries, then every 15 minutes again. Android would stretch endless retries to hours.
+        return if (error != null && error !is ApiException && runAttemptCount < 3) Result.retry() else Result.success()
     }
 }
 
@@ -106,17 +114,23 @@ class SosWorker(context: Context, params: WorkerParameters) : Worker(context, pa
         val store = ChildStore(applicationContext)
         val token = store.token ?: return Result.failure()
         val triggeredAt = inputData.getLong(TRIGGERED_AT, System.currentTimeMillis())
+        if (store.sosDoneAt == triggeredAt) return Result.success() // By the other job.
+        // Once the button is pressed again, the state belongs to the new alert.
+        fun report(state: SosState, id: String? = store.sosId) {
+            if (store.sosAt == triggeredAt) store.setSos(state, id)
+        }
         // Missing only when Android restarted the app since the button was pressed.
         val search = ChildSync.sosPosition.get() ?: DeviceReader(applicationContext).startLocating()
         return try {
-            // The alert goes first, without waiting for a position.
-            val id = childApi.sendSos(token, triggeredAt, point = null)
-            store.setSos(SosState.SENT, id)
+            // The alert goes first, without waiting for a position. Sending it twice is safe: the
+            // server recognises the same press by its time.
+            report(SosState.SENT, childApi.sendSos(token, triggeredAt, point = null))
             // Then a rough position as soon as there is one, and a precise one when it is found.
             val first = search.first(DeviceReader.SEARCH_SECONDS)
             if (first != null) childApi.sendSos(token, triggeredAt, first)
             val best = search.best(DeviceReader.SEARCH_SECONDS)
             if (best != null && best != first) childApi.sendSos(token, triggeredAt, best)
+            store.sosDoneAt = triggeredAt
             ChildSync.sosPosition.compareAndSet(search, null)
             Result.success()
         } catch (e: IOException) {
@@ -124,8 +138,7 @@ class SosWorker(context: Context, params: WorkerParameters) : Worker(context, pa
                 ChildSync.forgetIfUnpaired(applicationContext, e)
                 return Result.failure()
             }
-            // Repeating is safe: the server recognises the same press by its time.
-            if (store.sosState == SosState.SENDING) store.setSos(SosState.WAITING_FOR_NETWORK)
+            if (store.sosState == SosState.SENDING) report(SosState.WAITING_FOR_NETWORK)
             Result.retry()
         }
     }

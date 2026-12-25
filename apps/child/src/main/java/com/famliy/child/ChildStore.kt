@@ -48,6 +48,11 @@ class ChildStore(context: Context) {
     /** When the button was last pressed. */
     val sosAt: Long get() = prefs.getLong("sos_at", 0L)
 
+    /** The press whose alert reached the server, with everything there is to say about the position. */
+    var sosDoneAt: Long
+        get() = prefs.getLong("sos_done_at", 0L)
+        set(value) = prefs.edit { putLong("sos_done_at", value) }
+
     fun startSos(at: Long) = prefs.edit {
         putString("sos_state", SosState.SENDING.name)
         putString("sos_id", null)

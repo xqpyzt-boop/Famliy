@@ -119,6 +119,18 @@ select t.ok(public.child_send_sos(t.get('token'), t.get('tap')::bigint, 33.34, 4
 select t.ok(public.child_send_sos(t.get('token'), t.get('tap')::bigint + 30000) ->> 'id' <> t.get('sos'), 'pressing again after an acknowledgement opens a new alert');
 select public.child_stop_location(t.get('token'));
 
+-- ---------- a phone whose clock runs five minutes ahead
+select t.put('ahead', ((extract(epoch from now()) * 1000)::bigint + 300000)::text);
+select t.put('sos_ahead', public.child_send_sos(t.get('token'), t.get('ahead')::bigint) ->> 'id');
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+select t.ok((public.parent_overview() #>> '{0,open_sos,0,created_at}')::bigint <= (extract(epoch from clock_timestamp()) * 1000)::bigint, 'an alert is never from the future');
+select public.parent_acknowledge_sos(t.get('sos_ahead')::uuid);
+set role anon;
+set request.jwt.claim.sub = '';
+select t.ok(public.child_send_sos(t.get('token'), t.get('ahead')::bigint, 33.35, 44.38, 5) ->> 'id' = t.get('sos_ahead'), 'its late position does not open a second alert either');
+select t.ok(public.child_send_sos(t.get('token'), t.get('ahead')::bigint + 1000) ->> 'id' <> t.get('sos_ahead'), 'but the next press does');
+
 -- ---------- text is nowhere in the database; codes and tokens are hashed
 reset role;
 select t.ok((select count(*) from public.locations) = 0, 'stopping removes stored positions');

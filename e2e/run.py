@@ -552,15 +552,18 @@ def story():
     with step("SOS pressed without a connection arrives later with its true time") as details:
         open_app(CHILD)
         wait_for("طلب مساعدة SOS")
+        # The test's server is reached through the cable, which works in airplane mode too.
         shell("cmd connectivity airplane-mode enable")
+        run("adb", "reverse", "--remove", f"tcp:{PORT}")
         time.sleep(3)
         tap("طلب مساعدة SOS")
         time.sleep(2)
         open_app(CHILD)
-        wait_for(re.compile("جارٍ إرسال التنبيه"))
+        wait_for(re.compile("لم يصل التنبيه بعد"))
         time.sleep(20)
         if query("select count(*) from sos_alerts") != "1":
             raise Failure("the alert was sent without a connection")
+        run("adb", "reverse", f"tcp:{PORT}", f"tcp:{PORT}")
         shell("cmd connectivity airplane-mode disable")
         seconds = wait_query("select count(*) from sos_alerts", "2", 120, "delayed SOS alert")
         age = float(query("select extract(epoch from now() - max(created_at)) from sos_alerts"))

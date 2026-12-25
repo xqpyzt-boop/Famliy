@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit
 object SosNotifier {
     private const val CHANNEL = "sos"
     private const val CHECK = "famliy_sos_check"
+    private const val CHECK_ONLINE = "famliy_sos_check_online"
     private const val RINGING = "famliy_sos_ringing"
 
     /** Stored ids: the open alerts that rang, and those that had rung when the parent last used the app. */
@@ -133,24 +134,37 @@ object SosNotifier {
 
     /** Android runs background jobs at most every 15 minutes, and later when the phone is idle. */
     fun schedule(context: Context) {
-        val request = PeriodicWorkRequestBuilder<SosCheckWorker>(15, TimeUnit.MINUTES)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .build()
+        val request = PeriodicWorkRequestBuilder<SosCheckWorker>(15, TimeUnit.MINUTES).build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(CHECK, ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
+    /**
+     * One more check as soon as Android reports a connection. The periodic check does not wait for
+     * that report, because Android can take a working connection for a dead one.
+     */
+    fun checkOnceOnline(context: Context) {
+        val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val request = OneTimeWorkRequestBuilder<SosCheckWorker>().setConstraints(online).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(CHECK_ONLINE, ExistingWorkPolicy.KEEP, request)
     }
 
     fun stop(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(CHECK)
+        WorkManager.getInstance(context).cancelUniqueWork(CHECK_ONLINE)
         update(context, emptyList(), open = false)
     }
 }
 
 class SosCheckWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
-    override fun doWork(): Result = try {
-        SosNotifier.update(applicationContext, Api.get(applicationContext).children(), open = false)
-        Result.success()
-    } catch (e: IOException) {
-        if (e is ApiException && e.status in 400..499) Result.success() else Result.retry()
+    override fun doWork(): Result {
+        try {
+            SosNotifier.update(applicationContext, Api.get(applicationContext).children(), open = false)
+        } catch (e: IOException) {
+            val refused = e is ApiException && e.status in 400..499 // For example after signing out.
+            if (!refused) SosNotifier.checkOnceOnline(applicationContext)
+        }
+        // Never "retry": after an outage Android would stretch the pause between checks to hours.
+        return Result.success()
     }
 }
 
