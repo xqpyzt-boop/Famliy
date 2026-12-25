@@ -103,7 +103,7 @@ class ParentViewModel(application: Application) : AndroidViewModel(application) 
         try {
             val (children, activity) = withContext(Dispatchers.IO) {
                 val children = api.children()
-                SosNotifier.update(getApplication(), children)
+                SosNotifier.update(getApplication(), children, open = true)
                 val known = children.any { it.id == childId }
                 children to if (childId != null && known) api.activity(childId, LocalDate.now().toString()) else null
             }

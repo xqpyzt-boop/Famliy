@@ -29,65 +29,66 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Raises one notification per SOS alert and removes it once the alert is closed. It rings like an
- * alarm clock, also when the phone is silent, and again at every check until the parent opens the app.
+ * alarm clock, also when the phone is silent, and again at every background check until the parent
+ * opens the app.
  */
 object SosNotifier {
     private const val CHANNEL = "sos"
     private const val CHECK = "famliy_sos_check"
     private const val RINGING = "famliy_sos_ringing"
 
+    /** Stored ids: the open alerts that rang, and those that had rung when the parent last used the app. */
+    private const val RANG = "rang"
+    private const val SEEN = "seen"
+
     /** Covers both the permission of Android 13 and the switch in Android's settings. */
     fun canNotify(context: Context): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled()
 
+    /** While the app is [open] on screen an alert rings once. In the background it rings again until seen. */
     @Synchronized
-    fun update(context: Context, children: List<ChildStatus>) {
+    fun update(context: Context, children: List<ChildStatus>, open: Boolean) {
         val manager = manager(context)
-        val open = children.flatMap { child -> child.openSos.map { child to it } }
-        val ids = open.map { it.second.id }.toSet()
+        val alerts = children.flatMap { child -> child.openSos.map { child to it } }
+        val ids = alerts.map { it.second.id }.toSet()
         manager.activeNotifications.filter { it.tag !in ids }.forEach { manager.cancel(it.tag, it.id) }
-        // Without permission nothing counts as done, so the alert rings once permission is given.
+        // Without permission nothing counts as rung, so the alert rings once permission is given.
         if (!canNotify(context)) return
 
         createChannel(manager)
-        val due = open.filter { it.second.id !in done(context) }
-        due.forEach { (child, sos) ->
+        val due = ids - stored(context, if (open) RANG else SEEN)
+        alerts.filter { it.second.id in due }.forEach { (child, sos) ->
             manager.notify(sos.id, 1, alert(context, "${child.name} يطلب المساعدة", sos.createdAt, rings = true))
         }
-        setDone(context, ids)
+        store(context).edit { putStringSet(RANG, ids) }
         if (due.isNotEmpty()) {
             val watch = OneTimeWorkRequestBuilder<RingingWorker>().build()
             WorkManager.getInstance(context).enqueueUniqueWork(RINGING, ExistingWorkPolicy.REPLACE, watch)
         }
     }
 
-    fun isRinging(context: Context): Boolean = manager(context).activeNotifications.any { rings(it.notification) }
-
-    /** The parent is looking at the app, so nothing raised so far needs to ring any more. */
+    /** The parent is using the app, so what rang so far has done its job. */
     @Synchronized
     fun seen(context: Context) {
-        val ids = manager(context).activeNotifications.map { it.tag }
-        if (ids.isEmpty()) return
+        val rang = stored(context, RANG)
+        if (rang == stored(context, SEEN)) return
+        store(context).edit { putStringSet(SEEN, rang) }
         silence(context)
-        setDone(context, done(context) + ids)
     }
 
-    /** Silent for now. The next check rings again. */
-    @Synchronized
-    fun pause(context: Context) = setDone(context, done(context) - silence(context))
+    fun isRinging(context: Context): Boolean = manager(context).activeNotifications.any { rings(it.notification) }
 
     /**
-     * Ends the ringing and returns the alerts that rang. Android ends a sound only together with its
+     * Ends the ringing but keeps the alert in the shade. Android ends a sound only together with its
      * notification, so a silent one takes its place.
      */
-    private fun silence(context: Context): Set<String> {
+    @Synchronized
+    fun silence(context: Context) {
         val manager = manager(context)
-        val ringing = manager.activeNotifications.filter { rings(it.notification) }
-        ringing.forEach {
+        manager.activeNotifications.filter { rings(it.notification) }.forEach {
             val title = it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)
             manager.cancel(it.tag, it.id)
             manager.notify(it.tag, it.id, alert(context, title, it.notification.`when`, rings = false))
         }
-        return ringing.map { it.tag }.toSet()
     }
 
     private fun alert(context: Context, title: CharSequence?, time: Long, rings: Boolean): Notification {
@@ -126,12 +127,9 @@ object SosNotifier {
 
     private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
 
-    /** Ids of the alerts that need not ring any more. */
-    private fun done(context: Context): Set<String> = store(context).getStringSet("ids", null).orEmpty().toSet()
+    private fun store(context: Context) = context.getSharedPreferences("famliy_sos_alerts", Context.MODE_PRIVATE)
 
-    private fun setDone(context: Context, ids: Set<String>) = store(context).edit { putStringSet("ids", ids) }
-
-    private fun store(context: Context) = context.getSharedPreferences("famliy_sos_done", Context.MODE_PRIVATE)
+    private fun stored(context: Context, key: String): Set<String> = store(context).getStringSet(key, null).orEmpty().toSet()
 
     /** Android runs background jobs at most every 15 minutes, and later when the phone is idle. */
     fun schedule(context: Context) {
@@ -143,13 +141,13 @@ object SosNotifier {
 
     fun stop(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(CHECK)
-        update(context, emptyList())
+        update(context, emptyList(), open = false)
     }
 }
 
 class SosCheckWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result = try {
-        SosNotifier.update(applicationContext, Api.get(applicationContext).children())
+        SosNotifier.update(applicationContext, Api.get(applicationContext).children(), open = false)
         Result.success()
     } catch (e: IOException) {
         if (e is ApiException && e.status in 400..499) Result.success() else Result.retry()
@@ -166,7 +164,7 @@ class RingingWorker(context: Context, params: WorkerParameters) : Worker(context
             if (isStopped || !SosNotifier.isRinging(applicationContext)) return Result.success()
             val inCall = audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION
         } while (!inCall && SystemClock.elapsedRealtime() < end)
-        SosNotifier.pause(applicationContext)
+        SosNotifier.silence(applicationContext)
         return Result.success()
     }
 }
