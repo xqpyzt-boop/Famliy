@@ -34,9 +34,16 @@ class Failure(Exception):
 
 
 def run(*command, check=True, timeout=120, **options):
-    result = subprocess.run(
-        command, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, **options
-    )
+    for _ in range(5):
+        result = subprocess.run(
+            command, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, **options
+        )
+        # The emulator sometimes drops its connection for a moment. The command has not run then, and
+        # the apps have lost their way to the server.
+        if not re.search(r"^(adb|error): (device offline|no devices|device .* not found)", result.stderr, re.MULTILINE):
+            break
+        time.sleep(2)
+        subprocess.run(["adb", "wait-for-device", "reverse", f"tcp:{PORT}", f"tcp:{PORT}"], capture_output=True, timeout=60)
     if check and result.returncode:
         raise Failure(f"{' '.join(command)}\n{(result.stdout + result.stderr)[-1500:]}")
     return result.stdout
