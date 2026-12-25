@@ -128,6 +128,10 @@ class ApiTest {
         assertNull(store.value)
         assertTrue(ParentApi(client { _, _, _ -> HttpResponse(200, renewed) }, store).signUp(" a@b.c ", "password1"))
         assertEquals("a@b.c", store.value?.email)
+        val taken = assertThrows(ApiException::class.java) {
+            ParentApi(client { _, _, _ -> HttpResponse(200, """{"id":"u","identities":[]}""") }, store).signUp("a@b.c", "password1")
+        }
+        assertEquals("user_already_exists", taken.code)
     }
 
     @Test fun `sync carries totals only and is limited in size`() {

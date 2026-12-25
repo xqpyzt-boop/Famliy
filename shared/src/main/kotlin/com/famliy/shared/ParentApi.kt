@@ -1,5 +1,6 @@
 package com.famliy.shared
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -24,6 +25,9 @@ class ParentApi(
     /** Returns false when the account was created but the email address must be confirmed first. */
     fun signUp(email: String, password: String): Boolean {
         val response = client.auth("signup", credentials(email, password))
+        // Supabase does not say that an address is taken: it answers as usual, sends no email and
+        // leaves this list empty.
+        if ((response["identities"] as? JsonArray)?.isEmpty() == true) throw ApiException("user_already_exists", 422)
         if (response.string("access_token") == null) return false
         saveSession(response, email)
         return true

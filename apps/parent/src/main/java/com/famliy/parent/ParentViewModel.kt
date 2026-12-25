@@ -17,20 +17,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+data class Notice(val text: String, val isError: Boolean)
+
 data class ParentUi(
     val signedIn: Boolean,
     val configured: Boolean,
     val email: String = "",
     val busy: Boolean = false,
     /** Result of the last action the parent took. */
-    val message: String? = null,
+    val message: Notice? = null,
     /** Why the shown data may be out of date. */
-    val refreshError: String? = null,
+    val refreshError: Notice? = null,
     /** Null until the first answer from the server. */
     val children: List<ChildStatus>? = null,
     val selectedId: String? = null,
     val activity: List<AppActivity>? = null,
     val code: PairingCode? = null,
+    /**
+     * Part of the state so that "5 minutes ago" keeps counting while nothing else changes. Without
+     * it, a phone that went silent would go on being shown as just seen.
+     */
+    val now: Long = System.currentTimeMillis(),
 ) {
     val selected: ChildStatus? get() = children?.firstOrNull { it.id == selectedId }
 }
@@ -106,9 +113,10 @@ class ParentViewModel(application: Application) : AndroidViewModel(application) 
                 activity = if (ui.selectedId == childId) activity else ui.activity,
                 code = ui.code?.takeIf { it.expiresAt > System.currentTimeMillis() && !pairedSinceLastLook(children) },
                 refreshError = null,
+                now = System.currentTimeMillis(),
             )
         } catch (e: IOException) {
-            showFailure(e) { copy(refreshError = it) }
+            showFailure(e) { copy(refreshError = it, now = System.currentTimeMillis()) }
         }
     }
 
@@ -118,6 +126,7 @@ class ParentViewModel(application: Application) : AndroidViewModel(application) 
         return latest.any { it.id == before.id && it.pairedAt != before.pairedAt }
     }
 
+    /** Runs one action of the parent. [work] may return something to tell them afterwards. */
     private fun act(work: suspend () -> String?) {
         if (ui.busy) return
         ui = ui.copy(busy = true, message = null)
@@ -125,7 +134,11 @@ class ParentViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val notice = withContext(Dispatchers.IO) { work() }
                 val session = api.session()
-                ui = ui.copy(signedIn = session != null, email = session?.email.orEmpty(), message = notice)
+                ui = ui.copy(
+                    signedIn = session != null,
+                    email = session?.email.orEmpty(),
+                    message = notice?.let { Notice(it, isError = false) },
+                )
                 if (session != null) {
                     SosNotifier.schedule(getApplication())
                     refresh()
@@ -137,8 +150,9 @@ class ParentViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun showFailure(error: IOException, show: ParentUi.(String) -> ParentUi) {
+    private fun showFailure(error: IOException, show: ParentUi.(Notice) -> ParentUi) {
         val signedOut = error is ApiException && error.code == "not_signed_in"
-        ui = if (signedOut) signedInState().copy(message = arabicMessage(error)) else ui.show(arabicMessage(error))
+        val notice = Notice(arabicMessage(error), isError = true)
+        ui = if (signedOut) signedInState().copy(message = notice) else ui.show(notice)
     }
 }

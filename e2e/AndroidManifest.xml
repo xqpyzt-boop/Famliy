@@ -1,0 +1,4 @@
+<!-- Merged into the "e2e" build type only: trust the certificate of e2e/server.py. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/e2e_network"/>
+</manifest>

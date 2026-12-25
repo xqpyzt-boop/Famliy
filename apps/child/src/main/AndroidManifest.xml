@@ -18,7 +18,7 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         tools:targetApi="31">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
         <service android:name=".NotificationMetadataListener" android:label="Famliy: بيانات الإشعارات" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">

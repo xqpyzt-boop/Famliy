@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Installs both apps on the running emulator and checks that each one opens and stays open.
+# Checks on the running emulator that the builds people install open and stay open, then runs the
+# end-to-end test on the e2e builds.
 set -euo pipefail
 
 for app in child parent; do
@@ -17,7 +18,7 @@ for app in child parent; do
         echo "::error::$package is not running"
         exit 1
     fi
-    mkdir -p screenshots
-    adb exec-out screencap -p > "screenshots/$app.png"
     echo "$package opened"
 done
+
+python3 e2e/run.py
