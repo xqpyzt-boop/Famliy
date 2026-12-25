@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -27,8 +28,10 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val model: ParentViewModel by viewModels()
     private var canNotify by mutableStateOf(true)
+    private var runsInBackground by mutableStateOf(true)
+    private val batteryQuestion = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { readPermissions() }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        canNotify = SosNotifier.canNotify(this)
+        readPermissions()
         // After repeated refusals Android stops asking, and only its settings screen can help.
         if (!canNotify && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) openNotificationSettings()
     }
@@ -42,6 +45,7 @@ class MainActivity : ComponentActivity() {
             ParentApp(
                 ui = model.ui,
                 canNotify = canNotify,
+                runsInBackground = runsInBackground,
                 actions = ParentActions(
                     signIn = { email, password -> model.signIn(email, password) },
                     signUp = { email, password -> model.signUp(email, password) },
@@ -56,17 +60,33 @@ class MainActivity : ComponentActivity() {
                         if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         else openNotificationSettings()
                     },
+                    allowBackgroundWork = ::allowBackgroundWork,
                 ),
             )
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                canNotify = SosNotifier.canNotify(applicationContext)
                 while (true) {
+                    readPermissions()
                     model.refresh()
                     delay(15_000)
                 }
             }
+        }
+    }
+
+    private fun readPermissions() {
+        canNotify = SosNotifier.canNotify(this)
+        runsInBackground = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun allowBackgroundWork() {
+        try {
+            batteryQuestion.launch(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null)),
+            )
+        } catch (_: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
         }
     }
 

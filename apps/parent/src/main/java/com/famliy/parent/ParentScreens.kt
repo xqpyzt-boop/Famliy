@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -57,6 +58,7 @@ class ParentActions(
     val removeChild: (String) -> Unit,
     val openMap: (GeoPoint) -> Unit,
     val allowNotifications: () -> Unit,
+    val allowBackgroundWork: () -> Unit,
 )
 
 private const val MIN_PASSWORD = 8
@@ -71,7 +73,7 @@ private val colors = lightColorScheme(
 )
 
 @Composable
-fun ParentApp(ui: ParentUi, canNotify: Boolean, actions: ParentActions) {
+fun ParentApp(ui: ParentUi, canNotify: Boolean, runsInBackground: Boolean, actions: ParentActions) {
     MaterialTheme(colorScheme = colors) {
         // The interface is Arabic whatever language the phone is set to.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -85,7 +87,7 @@ fun ParentApp(ui: ParentUi, canNotify: Boolean, actions: ParentActions) {
                     when {
                         !ui.signedIn -> SignIn(ui, actions)
                         selected != null -> ChildDetails(ui, selected, actions)
-                        else -> Children(ui, canNotify, actions)
+                        else -> Children(ui, canNotify, runsInBackground, actions)
                     }
                 }
             }
@@ -98,6 +100,7 @@ private fun SignIn(ui: ParentUi, actions: ParentActions) {
     var email by rememberSaveable { mutableStateOf("") }
     // Not saveable: a password must not be written into the saved screen state.
     var password by remember { mutableStateOf("") }
+    val focus = LocalFocusManager.current
     Text("Famliy", style = MaterialTheme.typography.headlineLarge)
     Text("لوحة ولي الأمر", style = MaterialTheme.typography.titleLarge)
     if (!ui.configured) Text("لم تُربط هذه النسخة بالخادم بعد، لذلك لا يعمل تسجيل الدخول.", color = MaterialTheme.colorScheme.error)
@@ -113,16 +116,25 @@ private fun SignIn(ui: ParentUi, actions: ParentActions) {
     )
     Message(ui.message)
     val ready = !ui.busy && ui.configured && email.isNotBlank()
-    Button(onClick = { actions.signIn(email, password) }, enabled = ready && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+    // Clearing the focus closes the keyboard, which would hide the answer.
+    Button(
+        onClick = { focus.clearFocus(); actions.signIn(email, password) },
+        enabled = ready && password.isNotEmpty(),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Text(if (ui.busy) "لحظة…" else "تسجيل الدخول")
     }
-    OutlinedButton(onClick = { actions.signUp(email, password) }, enabled = ready && password.length >= MIN_PASSWORD, modifier = Modifier.fillMaxWidth()) {
+    OutlinedButton(
+        onClick = { focus.clearFocus(); actions.signUp(email, password) },
+        enabled = ready && password.length >= MIN_PASSWORD,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Text("إنشاء حساب جديد")
     }
 }
 
 @Composable
-private fun Children(ui: ParentUi, canNotify: Boolean, actions: ParentActions) {
+private fun Children(ui: ParentUi, canNotify: Boolean, runsInBackground: Boolean, actions: ParentActions) {
     var adding by rememberSaveable { mutableStateOf(false) }
     val children = ui.children
     Text("أطفالي", style = MaterialTheme.typography.headlineSmall)
@@ -131,6 +143,12 @@ private fun Children(ui: ParentUi, canNotify: Boolean, actions: ParentActions) {
         Section("تنبيهات SOS متوقفة") {
             Text("اسمح بالإشعارات لتصلك طلبات المساعدة.")
             Button(onClick = actions.allowNotifications) { Text("السماح بالإشعارات") }
+        }
+    }
+    if (!runsInBackground) {
+        Section("قد تتأخر تنبيهات SOS ساعات") {
+            Text("اسمح لـ Famliy بالعمل في الخلفية كي يفحص طلبات المساعدة والتطبيق مغلق.")
+            Button(onClick = actions.allowBackgroundWork) { Text("السماح بالعمل في الخلفية") }
         }
     }
     when {
@@ -162,6 +180,7 @@ private fun AddChild(busy: Boolean, onCancel: () -> Unit, onAdd: (String, String
     var name by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
     val phoneOk = phone.isBlank() || normalizedPhone(phone) != null
+    val focus = LocalFocusManager.current
     Section("إضافة طفل") {
         OutlinedTextField(
             value = name, onValueChange = { name = it.take(60) }, label = { Text("اسم الطفل") },
@@ -174,7 +193,10 @@ private fun AddChild(busy: Boolean, onCancel: () -> Unit, onAdd: (String, String
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onAdd(name, normalizedPhone(phone).orEmpty()) }, enabled = !busy && name.isNotBlank() && phoneOk) { Text("إضافة وإنشاء رمز") }
+            Button(
+                onClick = { focus.clearFocus(); onAdd(name, normalizedPhone(phone).orEmpty()) },
+                enabled = !busy && name.isNotBlank() && phoneOk,
+            ) { Text("إضافة وإنشاء رمز") }
             TextButton(onClick = onCancel) { Text("إلغاء") }
         }
     }

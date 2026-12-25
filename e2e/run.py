@@ -149,10 +149,8 @@ def tap(wanted, seconds=60, scroll=True):
         time.sleep(0.5)
 
 
-def hide_keyboard():
-    if "mInputShown=true" in shell("dumpsys input_method", check=False):
-        shell("input keyevent 4")
-        time.sleep(1)
+def keyboard_open():
+    return re.search(r"type=ime frame=\S+ visible=true", shell("dumpsys window", check=False)) is not None
 
 
 def type_into(label, value):
@@ -164,7 +162,6 @@ def type_into(label, value):
     # A password is shown as dots, so only its length can be compared.
     if not any(text == value or (text and len(text) == len(value) and set(text) == {"•"}) for text in typed):
         raise Failure(f"typed {value!r} into «{label}», but the fields show {typed}")
-    hide_keyboard()
 
 
 def open_app(package):
@@ -218,6 +215,11 @@ def wait_query(sql, expected, seconds, what):
 # ---------------------------------------------------------------- reporting
 
 
+def check_exempt(package):
+    if package not in shell("dumpsys deviceidle whitelist"):
+        raise Failure(f"{package} is not exempt from battery optimization")
+
+
 def crash():
     log = run("adb", "logcat", "-b", "crash", "-d", check=False)
     return log if CHILD in log or PARENT in log else ""
@@ -249,8 +251,15 @@ def snapshot(title):
 
 def annotate(kind, title, text):
     """Shows the text on the run's page, which can be read without opening the log."""
-    escaped = text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
-    print(f"::{kind} title={title}::{escaped}", flush=True)
+    pieces = [""]
+    for line in text.splitlines():
+        # GitHub cuts a note after 4,096 bytes and shows at most ten of a kind.
+        if len((pieces[-1] + line).encode()) > 3800:
+            pieces.append("")
+        pieces[-1] += line + "\n"
+    for piece in pieces[:8]:
+        escaped = piece.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+        print(f"::{kind} title={title}::{escaped}", flush=True)
 
 
 def diagnostics(server_log):
@@ -333,6 +342,12 @@ def story():
         tap("Allow", scroll=False)
         wait_gone("تنبيهات SOS متوقفة")
 
+    with step("The parent allows background work"):
+        tap("السماح بالعمل في الخلفية")
+        tap("Allow", scroll=False)
+        wait_gone("السماح بالعمل في الخلفية")
+        check_exempt(PARENT)
+
     with step("The parent adds a child and gets a code") as details:
         tap("إضافة طفل")
         type_into("اسم الطفل", "Ahmed")
@@ -359,6 +374,8 @@ def story():
         tap("ربط الهاتف")
         wait_for("مرحباً Ahmed")
         wait_for("اتصل بولي الأمر")
+        if keyboard_open():
+            raise Failure("the keyboard stayed open after pairing")
         snapshot("Child: home screen after pairing")
 
     with step("The parent sees the paired phone"):
@@ -366,6 +383,13 @@ def story():
         wait_for(re.compile("آخر اتصال"))
         wait_gone(code)
         snapshot("Parent: child details after pairing")
+
+    with step("The child allows background work"):
+        open_app(CHILD)
+        tap("السماح بالعمل في الخلفية")
+        tap("Allow", scroll=False)
+        wait_gone("السماح بالعمل في الخلفية")
+        check_exempt(CHILD)
 
     with step("The child allows the position for SOS only"):
         open_app(CHILD)
