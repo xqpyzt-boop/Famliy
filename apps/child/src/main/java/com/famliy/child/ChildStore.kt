@@ -45,6 +45,15 @@ class ChildStore(context: Context) {
         get() = runCatching { SosState.valueOf(prefs.getString("sos_state", null).orEmpty()) }.getOrDefault(SosState.NONE)
     val sosId: String? get() = prefs.getString("sos_id", null)
 
+    /** When the button was last pressed. */
+    val sosAt: Long get() = prefs.getLong("sos_at", 0L)
+
+    fun startSos(at: Long) = prefs.edit {
+        putString("sos_state", SosState.SENDING.name)
+        putString("sos_id", null)
+        putLong("sos_at", at)
+    }
+
     fun setSos(state: SosState, id: String? = sosId) = prefs.edit {
         putString("sos_state", state.name)
         putString("sos_id", id)

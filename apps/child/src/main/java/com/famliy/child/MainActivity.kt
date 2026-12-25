@@ -3,11 +3,13 @@ package com.famliy.child
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,14 +23,23 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val model: ChildViewModel by viewModels()
 
-    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (DeviceReader(this).hasLocation) model.setSharing(true) else model.refresh()
+    private val sharingPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val allowed = DeviceReader(this).hasLocation
+        if (allowed) model.setSharing(true)
+        afterAnswer(Manifest.permission.ACCESS_FINE_LOCATION, allowed)
     }
-    private val backgroundPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { model.refresh() }
+    private val sosPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        afterAnswer(Manifest.permission.ACCESS_FINE_LOCATION, DeviceReader(this).hasLocation)
+    }
+    private val backgroundPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        afterAnswer(Manifest.permission.ACCESS_BACKGROUND_LOCATION, allowed)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Dark icons in dark mode too, because the screens are always light.
+        val bars = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         setContent {
             ChildApp(
                 ui = model.ui,
@@ -40,6 +51,7 @@ class MainActivity : ComponentActivity() {
                     sos = ::sendSos,
                     callParent = ::callParent,
                     setSharing = ::setSharing,
+                    allowSosLocation = { sosPermission.launch(locationPermissions) },
                     allowBackgroundLocation = ::allowBackgroundLocation,
                     notificationSettings = { openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
                     usageSettings = { openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS) },
@@ -81,14 +93,18 @@ class MainActivity : ComponentActivity() {
     private fun setSharing(on: Boolean) {
         when {
             !on || (DeviceReader(this).hasLocation && Build.VERSION.SDK_INT < 33) -> model.setSharing(on)
-            else -> locationPermission.launch(
-                buildList {
-                    add(Manifest.permission.ACCESS_FINE_LOCATION)
-                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                    // For the standing notice that sharing is on.
-                    if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-                }.toTypedArray(),
-            )
+            // The third permission is for the standing notice that sharing is on.
+            Build.VERSION.SDK_INT >= 33 ->
+                sharingPermission.launch(locationPermissions + Manifest.permission.POST_NOTIFICATIONS)
+            else -> sharingPermission.launch(locationPermissions)
+        }
+    }
+
+    private fun afterAnswer(permission: String, allowed: Boolean) {
+        model.refresh()
+        // After repeated refusals Android stops asking, and only its settings screen can help.
+        if (!allowed && !shouldShowRequestPermissionRationale(permission)) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
         }
     }
 
@@ -102,5 +118,10 @@ class MainActivity : ComponentActivity() {
         } catch (_: ActivityNotFoundException) {
             startActivity(Intent(Settings.ACTION_SETTINGS))
         }
+    }
+
+    private companion object {
+        val locationPermissions =
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
     }
 }

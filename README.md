@@ -8,6 +8,7 @@
 | `apps/child` | الاقتران برمز، زر SOS، مشاركة الموقع، وقت الاستخدام، عدد الإشعارات |
 | `apps/parent` | الحساب، إضافة طفل ورمز الاقتران، اللوحة، تنبيهات SOS |
 | `shared` | الاتصال بالخادم ونماذج البيانات، مشترك بين التطبيقين |
+| `e2e` | اختبار المسار الكامل على المحاكي |
 | `backend` | قاعدة البيانات ودوالها واختباراتها، راجع [backend/README.md](backend/README.md) |
 
 ## كيف يعمل
@@ -39,4 +40,7 @@ JDK 17 وAndroid SDK 35 وGradle 8.9. ضع رابط مشروع Supabase ومفت
 gradle :shared:test :apps:child:testDebugUnitTest :apps:child:assembleDebug :apps:parent:assembleDebug
 ```
 
-يبني GitHub Actions التطبيقين مع كل طلب دمج (`.github/workflows/android-build.yml`)، وتجد ملفات APK في نتيجة التشغيل الناجحة باسم `famliy-debug-apks`.
+يعمل GitHub Actions مع كل طلب دمج (`.github/scripts/build.sh` ثم `smoke.sh`):
+- يختبر قاعدة البيانات والوحدات ويبني التطبيقين. تجد ملفات APK في نتيجة التشغيل باسم `famliy-debug-apks`.
+- يتأكد أن مشروع Supabase الحقيقي يجيب، بطلبات مرفوضة لا تغيّر شيئاً.
+- يقود التطبيقين على محاكي Android 15 في المسار كاملاً (`e2e/run.py`): حساب، اقتران، موقع، SOS مع اتصال وبدونه، ثم حذف. يستخدم خادماً محلياً للاختبار (`e2e/server.py`)، فلا يكتب شيئاً في مشروعك.

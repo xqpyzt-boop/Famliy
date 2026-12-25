@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.Location
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -17,6 +18,7 @@ import com.famliy.shared.GeoPoint
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import java.time.LocalDate
 import java.time.ZoneId
@@ -97,33 +99,45 @@ class DeviceReader(context: Context) {
     }
 
     /**
-     * Blocks for up to [timeoutSeconds]; call from a background thread. Returns null when there is
-     * no permission or no fix. An older fix is used only if it is recent enough not to mislead.
+     * Starts looking for the position now and returns a function that waits for the result. The
+     * function blocks for up to the given number of seconds, so call it from a background thread.
+     * It returns null when there is no permission or no fix.
+     *
+     * The two parts are separate for SOS: with the "only while using the app" permission Android
+     * stops delivering positions a few seconds after another app, such as the dialer, takes over
+     * the screen. The search therefore has to begin with the button press.
      */
     @SuppressLint("MissingPermission")
-    fun currentLocation(timeoutSeconds: Long): GeoPoint? {
-        if (!hasLocation) return null
+    fun startLocating(): (timeoutSeconds: Long) -> GeoPoint? {
+        if (!hasLocation) return { null }
         val client = LocationServices.getFusedLocationProviderClient(context)
         val cancel = CancellationTokenSource()
         // Google Play services reports a missing service, a revoked permission and a timeout
         // through several exception types. All of them mean the same here: no position.
-        val fresh = runCatching {
-            Tasks.await(client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cancel.token), timeoutSeconds, TimeUnit.SECONDS)
-        }.getOrNull()
-        if (fresh == null) cancel.cancel()
-        val location = fresh ?: runCatching { Tasks.await(client.lastLocation, 3, TimeUnit.SECONDS) }.getOrNull()
-            ?.takeIf { System.currentTimeMillis() - it.time < MAX_FIX_AGE_MS }
-            ?: return null
-        return GeoPoint(
-            latitude = location.latitude,
-            longitude = location.longitude,
-            accuracyM = if (location.hasAccuracy()) location.accuracy.toDouble() else null,
-            recordedAt = location.time,
-        )
+        val lastKnown = runCatching { client.lastLocation }.getOrNull()
+        val fresh = runCatching { client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cancel.token) }.getOrNull()
+        return { timeoutSeconds ->
+            val found = fresh?.let { waitFor(it, timeoutSeconds) }
+            if (found == null) cancel.cancel()
+            // An older fix is used only if it is recent enough not to mislead.
+            val location = found ?: lastKnown?.let { waitFor(it, 3) }
+                ?.takeIf { System.currentTimeMillis() - it.time < MAX_FIX_AGE_MS }
+            location?.let {
+                GeoPoint(
+                    latitude = it.latitude,
+                    longitude = it.longitude,
+                    accuracyM = if (it.hasAccuracy()) it.accuracy.toDouble() else null,
+                    recordedAt = it.time,
+                )
+            }
+        }
     }
 
+    private fun waitFor(search: Task<Location>, seconds: Long): Location? =
+        runCatching { Tasks.await(search, seconds, TimeUnit.SECONDS) }.getOrNull()
+
     private companion object {
-        const val MAX_FIX_AGE_MS = 10 * 60_000L
+        const val MAX_FIX_AGE_MS = 5 * 60_000L
 
         // UsageEvents.Event constants; the last two were given names only in API 28 and 29.
         const val EVENT_RESUMED = 1

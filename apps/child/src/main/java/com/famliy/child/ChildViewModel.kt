@@ -25,7 +25,10 @@ data class ChildUi(
     val usageAccess: Boolean = false,
     val lastSyncAt: Long = 0L,
     val sos: SosState = SosState.NONE,
+    val sosAt: Long = 0L,
     val activity: List<AppActivity> = emptyList(),
+    /** Part of the state so that "5 minutes ago" keeps counting while nothing else changes. */
+    val now: Long = 0L,
 )
 
 class ChildViewModel(application: Application) : AndroidViewModel(application) {
@@ -50,7 +53,9 @@ class ChildViewModel(application: Application) : AndroidViewModel(application) {
         usageAccess = device.hasUsageAccess,
         lastSyncAt = store.lastSyncAt,
         sos = store.sosState,
+        sosAt = store.sosAt,
         activity = activity,
+        now = System.currentTimeMillis(),
     )
 
     /** Cheap: stored values and permissions only. */
@@ -85,11 +90,14 @@ class ChildViewModel(application: Application) : AndroidViewModel(application) {
         refresh()
     }
 
+    private var checkingSos = false
+
     /** While the screen is open, tells the child as soon as the parent has seen the alert. */
     fun checkSos() {
         val token = store.token
         val id = store.sosId
-        if (token == null || id == null || store.sosState != SosState.SENT) return
+        if (checkingSos || token == null || id == null || store.sosState != SosState.SENT) return
+        checkingSos = true
         viewModelScope.launch {
             val seen = withContext(Dispatchers.IO) {
                 try {
@@ -99,6 +107,7 @@ class ChildViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (seen && store.sosId == id) store.setSos(SosState.SEEN)
+            checkingSos = false
             refresh()
         }
     }

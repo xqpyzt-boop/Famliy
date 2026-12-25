@@ -45,6 +45,7 @@ class ChildActions(
     val sos: () -> Unit,
     val callParent: () -> Unit,
     val setSharing: (Boolean) -> Unit,
+    val allowSosLocation: () -> Unit,
     val allowBackgroundLocation: () -> Unit,
     val notificationSettings: () -> Unit,
     val usageSettings: () -> Unit,
@@ -66,7 +67,8 @@ fun ChildApp(ui: ChildUi, busy: Boolean, message: String?, actions: ChildActions
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Surface(Modifier.fillMaxSize()) {
                 Column(
-                    Modifier.verticalScroll(rememberScrollState()).safeDrawingPadding().padding(20.dp),
+                    // Insets outside the scroll: the keyboard then shrinks the view instead of covering a field.
+                    Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     if (ui.paired) Home(ui, busy, message, actions) else Pairing(busy, message, actions)
@@ -105,7 +107,11 @@ private fun ColumnScope.Home(ui: ChildUi, busy: Boolean, message: String?, actio
         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
         modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
     ) { Text("طلب مساعدة SOS", style = MaterialTheme.typography.titleLarge) }
-    Text(sosText(ui.sos, ui.parentPhone != null), style = MaterialTheme.typography.bodyMedium)
+    Text(sosText(ui), style = MaterialTheme.typography.bodyMedium)
+    if (!ui.location) {
+        Text("إذن الموقع غير مفعّل، لذلك لن يصل موقعك مع طلب المساعدة.", style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = actions.allowSosLocation) { Text("السماح بإرسال موقعي مع SOS") }
+    }
     if (ui.parentPhone != null) {
         OutlinedButton(onClick = actions.callParent, modifier = Modifier.fillMaxWidth()) { Text("اتصل بولي الأمر") }
     }
@@ -152,7 +158,7 @@ private fun ColumnScope.Home(ui: ChildUi, busy: Boolean, message: String?, actio
     WhatIsShared()
     ErrorText(message)
     Text(
-        if (ui.lastSyncAt == 0L) "لم تُرسل بيانات بعد." else "آخر إرسال: ${arabicAgo(ui.lastSyncAt, System.currentTimeMillis())}",
+        if (ui.lastSyncAt == 0L) "لم تُرسل بيانات بعد." else "آخر إرسال: ${arabicAgo(ui.lastSyncAt, ui.now)}",
         style = MaterialTheme.typography.bodyMedium,
     )
     OutlinedButton(onClick = actions.sync, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
@@ -169,12 +175,18 @@ private fun WhatIsShared() = Section("ماذا يرى ولي أمرك؟") {
     Text("نص إشعارات واتساب وإنستغرام وتلغرام يُحفظ على هذا الهاتف فقط ولا يُرسل إلى أحد.")
 }
 
-private fun sosText(state: SosState, hasPhone: Boolean): String = when (state) {
-    SosState.NONE -> if (hasPhone) "يرسل تنبيهاً إلى ولي أمرك ويفتح الاتصال به." else "يرسل تنبيهاً إلى ولي أمرك."
-    SosState.SENDING -> "جارٍ إرسال التنبيه… إن انقطع الإنترنت فسيُرسل فور عودته. اتصل هاتفياً إن كان الأمر عاجلاً."
-    SosState.WAITING_FOR_NETWORK -> "لم يصل التنبيه بعد وتُعاد المحاولة تلقائياً. اتصل هاتفياً الآن."
-    SosState.SENT -> "أُرسل التنبيه ولم يفتحه ولي أمرك بعد. اتصل هاتفياً إن كان الأمر عاجلاً."
-    SosState.SEEN -> "شاهد ولي أمرك التنبيه."
+private fun sosText(ui: ChildUi): String {
+    val sent = arabicAgo(ui.sosAt, ui.now)
+    // An answered alert is old news after an hour.
+    val state = if (ui.sos == SosState.SEEN && ui.now - ui.sosAt > 3_600_000) SosState.NONE else ui.sos
+    return when (state) {
+        SosState.NONE ->
+            if (ui.parentPhone != null) "يرسل تنبيهاً إلى ولي أمرك ويفتح الاتصال به." else "يرسل تنبيهاً إلى ولي أمرك."
+        SosState.SENDING -> "جارٍ إرسال التنبيه… إن انقطع الإنترنت فسيُرسل فور عودته. اتصل هاتفياً إن كان الأمر عاجلاً."
+        SosState.WAITING_FOR_NETWORK -> "لم يصل التنبيه بعد وتُعاد المحاولة تلقائياً. اتصل هاتفياً الآن."
+        SosState.SENT -> "أُرسل التنبيه $sent، ولم يشاهده ولي أمرك بعد. اتصل هاتفياً إن كان الأمر عاجلاً."
+        SosState.SEEN -> "شاهد ولي أمرك التنبيه الذي أُرسل $sent."
+    }
 }
 
 /** Android blocks these two permissions for apps installed outside a store until this is done. */

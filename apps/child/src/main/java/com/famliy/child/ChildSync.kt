@@ -17,9 +17,11 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.famliy.shared.ApiException
+import com.famliy.shared.GeoPoint
 import java.io.IOException
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /** Sends the child's status to the parent. Every method that talks to the server blocks. */
 object ChildSync {
@@ -47,7 +49,7 @@ object ChildSync {
                 )
             }
             if (store.locationSharing) {
-                val point = device.currentLocation(timeoutSeconds = 20)
+                val point = device.startLocating()(20)
                 // The switch may have been turned off while waiting for the position.
                 if (point != null && store.locationSharing) childApi.reportLocation(token, point)
             }
@@ -72,11 +74,16 @@ object ChildSync {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
+    /** The search for the position where SOS was pressed, kept until that alert is complete. */
+    val sosPosition = AtomicReference<((timeoutSeconds: Long) -> GeoPoint?)?>()
+
     /** Runs as a job so the alert still goes out if the app is closed or the network is down. */
     fun startSos(context: Context) {
-        ChildStore(context).setSos(SosState.SENDING, id = null)
+        val now = System.currentTimeMillis()
+        sosPosition.set(DeviceReader(context).startLocating())
+        ChildStore(context).startSos(now)
         val request = OneTimeWorkRequestBuilder<SosWorker>()
-            .setInputData(workDataOf(SosWorker.TRIGGERED_AT to System.currentTimeMillis()))
+            .setInputData(workDataOf(SosWorker.TRIGGERED_AT to now))
             .setConstraints(online)
             .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
             .apply { if (Build.VERSION.SDK_INT >= 31) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
@@ -98,12 +105,15 @@ class SosWorker(context: Context, params: WorkerParameters) : Worker(context, pa
         val store = ChildStore(applicationContext)
         val token = store.token ?: return Result.failure()
         val triggeredAt = inputData.getLong(TRIGGERED_AT, System.currentTimeMillis())
+        // Missing only when Android restarted the app since the button was pressed.
+        val position = ChildSync.sosPosition.get() ?: DeviceReader(applicationContext).startLocating()
         return try {
             // The alert goes first, without waiting for a position.
             val id = childApi.sendSos(token, triggeredAt, point = null)
             store.setSos(SosState.SENT, id)
-            val point = DeviceReader(applicationContext).currentLocation(timeoutSeconds = 20)
+            val point = position(20) ?: DeviceReader(applicationContext).startLocating()(20)
             if (point != null) childApi.sendSos(token, triggeredAt, point)
+            ChildSync.sosPosition.compareAndSet(position, null)
             Result.success()
         } catch (e: IOException) {
             if (e is ApiException && e.code == "device_not_paired") {
