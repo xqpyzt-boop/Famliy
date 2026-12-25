@@ -2,11 +2,17 @@
 
 One Supabase project: Supabase Auth for the parent's account and PostgreSQL functions for everything else. It replaces the AWS design that was planned here and never deployed. There is no server code to host.
 
-## Set up
+The live project is `eabqywirlakdiaayksam` (Frankfurt). The migration is already applied there and `gradle.properties` points to it.
+
+## Set up another project
 1. Create a Supabase project.
 2. Run `supabase/migrations/20261225000000_init.sql` once in its SQL editor, or with `supabase db push`.
 3. Copy the project URL and the **publishable** key into `gradle.properties` as `famliy.supabaseUrl` and `famliy.supabaseKey`, then rebuild both apps.
-4. After creating your own parent account, turn off new sign-ups in the project's Auth settings if nobody else should use this backend.
+
+## Accounts
+- Supabase's built-in email service only writes to members of the Supabase organization, so sign up in the parent app with that email address, or configure custom SMTP.
+- After creating your own parent account, turn off new sign-ups in the project's Auth settings if nobody else should use this backend.
+- A Free plan project is paused after about a week without activity. Regular syncs from a paired phone count as activity.
 
 The publishable key ends up inside the APK and is not a secret. Never put a secret or `service_role` key in the apps or this repository.
 

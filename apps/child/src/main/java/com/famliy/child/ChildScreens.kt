@@ -126,6 +126,7 @@ private fun ColumnScope.Home(ui: ChildUi, busy: Boolean, message: String?, actio
         if (!ui.usageAccess) {
             Text("يحتاج إذن الوصول إلى بيانات الاستخدام.")
             Button(onClick = actions.usageSettings) { Text("فتح الإعدادات") }
+            RestrictedHint()
         } else {
             val used = ui.activity.filter { it.minutes > 0 }
             if (used.isEmpty()) Text("لا يوجد استخدام يُذكر اليوم.")
@@ -144,6 +145,7 @@ private fun ColumnScope.Home(ui: ChildUi, busy: Boolean, message: String?, actio
         } else {
             Text("يحتاج إذن الوصول إلى الإشعارات.")
             Button(onClick = actions.notificationSettings) { Text("فتح الإعدادات") }
+            RestrictedHint()
         }
     }
 
@@ -174,6 +176,13 @@ private fun sosText(state: SosState, hasPhone: Boolean): String = when (state) {
     SosState.SENT -> "أُرسل التنبيه ولم يفتحه ولي أمرك بعد. اتصل هاتفياً إن كان الأمر عاجلاً."
     SosState.SEEN -> "شاهد ولي أمرك التنبيه."
 }
+
+/** Android blocks these two permissions for apps installed outside a store until this is done. */
+@Composable
+private fun RestrictedHint() = Text(
+    "إن منعك Android من التفعيل: الإعدادات، ثم التطبيقات، ثم Famliy Child، ثم النقاط الثلاث، ثم السماح بالإعدادات المقيّدة.",
+    style = MaterialTheme.typography.bodySmall,
+)
 
 @Composable
 private fun ErrorText(message: String?) {
