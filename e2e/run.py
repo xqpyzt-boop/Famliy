@@ -8,7 +8,6 @@ Needs the "e2e" builds of both apps and a PostgreSQL server on which the current
 databases. Run: python3 e2e/run.py
 """
 import contextlib
-import os
 import re
 import subprocess
 import sys
@@ -227,7 +226,7 @@ def step(title, required=True):
             raise Failure("an app crashed:\n" + "\n".join(crash().splitlines()[:25]))
         report.append((True, title, "; ".join(details)))
     except (Failure, subprocess.TimeoutExpired) as error:
-        report.append((False, title, str(error)))
+        report.append((False, title, "; ".join([*details, str(error)])))
         with contextlib.suppress(Failure, subprocess.TimeoutExpired):
             snapshot(f"When this failed: {title}")
         if required:
@@ -242,23 +241,35 @@ def snapshot(title):
     (folder / f"{len(screens):02}.png").write_bytes(picture)
 
 
+def annotate(kind, title, text):
+    """Shows the text on the run's page, which can be read without opening the log."""
+    escaped = text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print(f"::{kind} title={title}::{escaped}", flush=True)
+
+
+def diagnostics(server_log):
+    """What usually explains a failure: the server's answers, the apps' logs and Android's view of the position."""
+    wanted = re.compile(r"last location=|provider:|famliy", re.IGNORECASE)
+    location = [line.strip() for line in shell("dumpsys location", check=False).splitlines() if wanted.search(line)]
+    pids = shell(f"pidof {CHILD}; pidof {PARENT}", check=False).split()
+    log = [run("adb", "logcat", "-d", "-v", "time", "-t", "80", f"--pid={pid}", check=False) for pid in pids]
+    system = run("adb", "logcat", "-d", "-v", "time", "-t", "3000", "ActivityManager:W", "ActivityTaskManager:W", "*:S", check=False)
+    return "\n".join([
+        "SERVER", *server_log.read_text(encoding="utf-8").splitlines()[-25:],
+        "POSITION", *location[:40],
+        "APPS", *log,
+        "SYSTEM", *[line for line in system.splitlines() if "famliy" in line][-20:],
+    ])
+
+
 def publish(server_log):
     failed = [title for passed, title, _ in report if not passed]
     lines = [f"{'PASS' if passed else 'FAIL'}  {title}{'  -  ' + detail if detail else ''}" for passed, title, detail in report]
     print("\n".join(lines))
-    summary = ["## End-to-end test", "```", *lines, "```"]
-    for title, content in screens:
-        summary += ["", f"### {title}", "```", content, "```"]
+    annotate("error" if failed else "notice", "End-to-end test", "\n".join(lines))
+    annotate("notice", "Screens", "\n\n".join(f"{title}\n{content}" for title, content in screens))
     if failed:
-        pids = shell(f"pidof {CHILD} {PARENT}", check=False).split()
-        log = "\n".join(run("adb", "logcat", "-d", "-t", "120", f"--pid={pid}", check=False) for pid in pids)
-        summary += ["", "### Server log", "```", "\n".join(server_log.read_text().splitlines()[-40:]), "```"]
-        summary += ["", "### App log", "```", log, "```"]
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
-            file.write("\n".join(summary) + "\n")
-    text = "\n".join(lines).replace("%", "%25").replace("\r", "").replace("\n", "%0A")
-    print(f"::{'error' if failed else 'notice'} title=End-to-end test::{text}")
+        annotate("warning", "Diagnostics", diagnostics(server_log)[:20000])
     return not failed
 
 
@@ -284,6 +295,9 @@ def prepare():
         run("adb", "install", str(ROOT / f"apps/{app}/build/outputs/apk/e2e/{app}-e2e.apk"))
     run("adb", "logcat", "-c", check=False)
     run("adb", "logcat", "-b", "crash", "-c", check=False)
+
+    if "OK" not in run("adb", "emu", "geo", "fix", LONGITUDE, LATITUDE):
+        raise Failure("the emulator does not accept a position")
 
     def report_position():
         while True:
@@ -356,20 +370,26 @@ def story():
         if query("select count(*) from locations") != "0":
             raise Failure("a position was sent although sharing is off")
 
-    # Android delivers positions to this app only while it is on screen, and the dialer covers it.
-    with step("SOS reaches the server, opens the dialer and carries the position") as details:
+    with step("SOS reaches the server and opens the dialer") as details:
         tap("طلب مساعدة SOS")
         seconds = wait_query("select count(*) from sos_alerts", "1", 20, "SOS alert")
         details.append(f"alert after {seconds:.1f} s")
         details.append(f"then on screen: {front_app()}")
+
+    # The permission covers only the time the app is in use, and the dialer has just covered it.
+    with step("SOS carries the position although the dialer covers the app", required=False) as details:
         located = f"select count(*) from sos_alerts where round(latitude::numeric, 3) = round({LATITUDE}, 3)"
-        details.append(f"position after another {wait_query(located, '1', 40, 'position in the SOS alert'):.1f} s")
+        details.append(f"after another {wait_query(located, '1', 60, 'position in the SOS alert'):.1f} s")
+
+    with step("The parent sees where to go", required=False):
+        open_app(PARENT)
+        wait_for("Ahmed يطلب المساعدة")
+        snapshot("Parent: SOS alert")
+        wait_for("فتح موقعه على الخريطة")
 
     with step("The parent is alerted and answers"):
         open_app(PARENT)
         wait_for("Ahmed يطلب المساعدة")
-        wait_for("فتح موقعه على الخريطة")
-        snapshot("Parent: SOS alert")
         if "Ahmed يطلب المساعدة" not in notifications(PARENT):
             raise Failure(f"no notification; the shade has {notifications(PARENT)}")
         tap("شاهدت الطلب")

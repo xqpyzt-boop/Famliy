@@ -80,7 +80,9 @@ object ChildSync {
     /** Runs as a job so the alert still goes out if the app is closed or the network is down. */
     fun startSos(context: Context) {
         val now = System.currentTimeMillis()
-        sosPosition.set(DeviceReader(context).startLocating())
+        val device = DeviceReader(context)
+        sosPosition.set(device.startLocating())
+        if (device.hasLocation) SosLocationService.start(context)
         ChildStore(context).startSos(now)
         val request = OneTimeWorkRequestBuilder<SosWorker>()
             .setInputData(workDataOf(SosWorker.TRIGGERED_AT to now))
@@ -111,7 +113,7 @@ class SosWorker(context: Context, params: WorkerParameters) : Worker(context, pa
             // The alert goes first, without waiting for a position.
             val id = childApi.sendSos(token, triggeredAt, point = null)
             store.setSos(SosState.SENT, id)
-            val point = position(20) ?: DeviceReader(applicationContext).startLocating()(20)
+            val point = position(DeviceReader.SEARCH_SECONDS) ?: DeviceReader(applicationContext).startLocating()(20)
             if (point != null) childApi.sendSos(token, triggeredAt, point)
             ChildSync.sosPosition.compareAndSet(position, null)
             Result.success()

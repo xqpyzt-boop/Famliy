@@ -15,9 +15,9 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.famliy.shared.AppActivity
 import com.famliy.shared.GeoPoint
+import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import java.time.LocalDate
@@ -103,25 +103,26 @@ class DeviceReader(context: Context) {
      * function blocks for up to the given number of seconds, so call it from a background thread.
      * It returns null when there is no permission or no fix.
      *
-     * The two parts are separate for SOS: with the "only while using the app" permission Android
-     * stops delivering positions a few seconds after another app, such as the dialer, takes over
-     * the screen. The search therefore has to begin with the button press.
+     * The two parts are separate for SOS: the search has to begin while the app is on screen, and
+     * its result is still the right one if the alert can only be sent much later.
      */
     @SuppressLint("MissingPermission")
     fun startLocating(): (timeoutSeconds: Long) -> GeoPoint? {
         if (!hasLocation) return { null }
         val client = LocationServices.getFusedLocationProviderClient(context)
-        val cancel = CancellationTokenSource()
+        val request = CurrentLocationRequest.Builder()
+            .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
+            .setMaxUpdateAgeMillis(30_000)
+            .setDurationMillis(SEARCH_SECONDS * 1000)
+            .build()
         // Google Play services reports a missing service, a revoked permission and a timeout
         // through several exception types. All of them mean the same here: no position.
         val lastKnown = runCatching { client.lastLocation }.getOrNull()
-        val fresh = runCatching { client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cancel.token) }.getOrNull()
+        val fresh = runCatching { client.getCurrentLocation(request, null) }.getOrNull()
         return { timeoutSeconds ->
-            val found = fresh?.let { waitFor(it, timeoutSeconds) }
-            if (found == null) cancel.cancel()
             // An older fix is used only if it is recent enough not to mislead.
-            val location = found ?: lastKnown?.let { waitFor(it, 3) }
-                ?.takeIf { System.currentTimeMillis() - it.time < MAX_FIX_AGE_MS }
+            val location = fresh?.let { waitFor(it, timeoutSeconds) }
+                ?: lastKnown?.let { waitFor(it, 3) }?.takeIf { System.currentTimeMillis() - it.time < MAX_FIX_AGE_MS }
             location?.let {
                 GeoPoint(
                     latitude = it.latitude,
@@ -136,13 +137,15 @@ class DeviceReader(context: Context) {
     private fun waitFor(search: Task<Location>, seconds: Long): Location? =
         runCatching { Tasks.await(search, seconds, TimeUnit.SECONDS) }.getOrNull()
 
-    private companion object {
-        const val MAX_FIX_AGE_MS = 5 * 60_000L
+    companion object {
+        /** A first satellite fix can take this long outdoors; indoors a longer wait rarely helps. */
+        const val SEARCH_SECONDS = 45L
+        private const val MAX_FIX_AGE_MS = 5 * 60_000L
 
         // UsageEvents.Event constants; the last two were given names only in API 28 and 29.
-        const val EVENT_RESUMED = 1
-        const val EVENT_PAUSED = 2
-        const val EVENT_SCREEN_OFF = 16
-        const val EVENT_SHUTDOWN = 26
+        private const val EVENT_RESUMED = 1
+        private const val EVENT_PAUSED = 2
+        private const val EVENT_SCREEN_OFF = 16
+        private const val EVENT_SHUTDOWN = 26
     }
 }
