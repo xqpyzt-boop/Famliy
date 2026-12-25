@@ -94,10 +94,17 @@ def screen():
     for _ in range(10):
         shell(f"rm -f {DUMP}; uiautomator dump {DUMP}", check=False)
         xml = run("adb", "exec-out", "cat", DUMP, check=False)
-        try:
-            return Screen(xml[xml.index("<"):])
-        except (ValueError, ElementTree.ParseError):
-            time.sleep(1)
+        with contextlib.suppress(ValueError, ElementTree.ParseError):
+            current = Screen(xml[xml.index("<"):])
+            error = current.find(re.compile("isn.t responding|keeps stopping"))
+            if error is None:
+                return current
+            if "Famliy" in error.get("text"):
+                raise Failure(error.get("text"))
+            # The emulator's own screens stop responding when it is busy. The app lies below this notice.
+            buttons = [current.find(label) for label in ("Wait", "Close app")]
+            touch(next(button for button in buttons if button is not None))
+        time.sleep(1)
     raise Failure("Android did not describe its screen")
 
 
@@ -384,6 +391,12 @@ def prepare():
     files = [ROOT / "backend/tests/00_supabase_stub.sql", *sorted((ROOT / "backend/supabase/migrations").glob("*.sql"))]
     for file in files:
         run("psql", "-q", "-v", "ON_ERROR_STOP=1", "-d", DATABASE, "-f", str(file))
+
+    # After its first start Android is busy with itself for a while.
+    for _ in range(40):
+        if float(shell("cat /proc/loadavg").split()[0]) < 4:
+            break
+        time.sleep(3)
 
     # About the size of a phone, instead of the emulator's tiny default. Android may cut the height.
     shell("wm size 1080x2340; wm density 420")
