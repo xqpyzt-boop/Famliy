@@ -1,17 +1,13 @@
 package com.famliy.parent
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -22,7 +18,6 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import com.famliy.shared.ApiException
 import com.famliy.shared.ChildStatus
-import com.famliy.shared.arabicAgo
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -31,8 +26,8 @@ object SosNotifier {
     private const val CHANNEL = "sos"
     private const val WORK = "famliy_sos_check"
 
-    fun canNotify(context: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    /** Covers both the permission of Android 13 and the switch in Android's settings. */
+    fun canNotify(context: Context): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled()
 
     @SuppressLint("MissingPermission")
     @Synchronized
@@ -57,7 +52,10 @@ object SosNotifier {
                 NotificationCompat.Builder(context, CHANNEL)
                     .setSmallIcon(R.drawable.ic_notice)
                     .setContentTitle("${child.name} يطلب المساعدة")
-                    .setContentText("أُرسل ${arabicAgo(sos.createdAt, System.currentTimeMillis())}. اتصل به الآن.")
+                    .setContentText("اتصل به الآن، وافتح Famliy لترى موقعه.")
+                    // Android keeps this time current; a time written in the text would go stale.
+                    .setWhen(sos.createdAt)
+                    .setShowWhen(true)
                     .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setCategory(NotificationCompat.CATEGORY_ALARM)
                     .setContentIntent(intent)

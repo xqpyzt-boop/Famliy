@@ -3,10 +3,13 @@ package com.famliy.parent
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,12 +27,17 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val model: ParentViewModel by viewModels()
     private var canNotify by mutableStateOf(true)
-    private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { canNotify = it }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        canNotify = SosNotifier.canNotify(this)
+        // After repeated refusals Android stops asking, and only its settings screen can help.
+        if (!canNotify && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) openNotificationSettings()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Dark icons in dark mode too, because the screens are always light.
+        val bars = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         setContent {
             ParentApp(
                 ui = model.ui,
@@ -46,6 +54,7 @@ class MainActivity : ComponentActivity() {
                     openMap = ::openMap,
                     allowNotifications = {
                         if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        else openNotificationSettings()
                     },
                 ),
             )
@@ -59,6 +68,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun openNotificationSettings() {
+        startActivity(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+        )
     }
 
     private fun openMap(point: GeoPoint) {

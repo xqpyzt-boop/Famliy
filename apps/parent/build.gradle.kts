@@ -15,6 +15,18 @@ android {
         buildConfigField("String", "SUPABASE_URL", "\"${providers.gradleProperty("famliy.supabaseUrl").getOrElse("")}\"")
         buildConfigField("String", "SUPABASE_KEY", "\"${providers.gradleProperty("famliy.supabaseKey").getOrElse("")}\"")
     }
+    buildTypes {
+        // For e2e/run.py only: talks to e2e/server.py on the computer running the emulator.
+        create("e2e") {
+            initWith(getByName("debug"))
+            buildConfigField("String", "SUPABASE_URL", "\"https://localhost:8443\"")
+            buildConfigField("String", "SUPABASE_KEY", "\"e2e\"")
+        }
+    }
+    sourceSets.getByName("e2e") {
+        manifest.srcFile(rootProject.file("e2e/AndroidManifest.xml"))
+        res.srcDir(rootProject.file("e2e/res"))
+    }
     buildFeatures {
         compose = true
         buildConfig = true

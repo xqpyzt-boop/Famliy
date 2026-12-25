@@ -77,7 +77,8 @@ fun ParentApp(ui: ParentUi, canNotify: Boolean, actions: ParentActions) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Surface(Modifier.fillMaxSize()) {
                 Column(
-                    Modifier.verticalScroll(rememberScrollState()).safeDrawingPadding().padding(20.dp),
+                    // Insets outside the scroll: the keyboard then shrinks the view instead of covering a field.
+                    Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     val selected = ui.selected
@@ -136,9 +137,9 @@ private fun Children(ui: ParentUi, canNotify: Boolean, actions: ParentActions) {
         children == null -> Text(if (ui.refreshError == null) "جارٍ التحميل…" else "لم تُحمّل البيانات بعد.")
         children.isEmpty() -> Text("لم تضف طفلاً بعد. أضف طفلاً للحصول على رمز ربط هاتفه.")
         else -> children.forEach { child ->
-            SosCards(child, ui.busy, actions)
+            SosCards(child, ui, actions)
             Section(child.name) {
-                Text(status(child))
+                Text(status(child, ui.now))
                 Button(onClick = { actions.select(child.id) }) { Text("عرض التفاصيل") }
             }
         }
@@ -185,10 +186,10 @@ private fun ChildDetails(ui: ParentUi, child: ChildStatus, actions: ParentAction
     BackHandler { actions.select(null) }
     TextButton(onClick = { actions.select(null) }) { Text("رجوع إلى القائمة") }
     Text(child.name, style = MaterialTheme.typography.headlineSmall)
-    Text(status(child))
+    Text(status(child, ui.now))
     Message(ui.refreshError)
     Message(ui.message)
-    SosCards(child, ui.busy, actions)
+    SosCards(child, ui, actions)
 
     val code = ui.code
     if (code != null) {
@@ -207,7 +208,7 @@ private fun ChildDetails(ui: ParentUi, child: ChildStatus, actions: ParentAction
             when {
                 !child.locationSharing -> Text("مشاركة الموقع متوقفة في هاتف ${child.name}.")
                 point == null -> Text("المشاركة مفعّلة، ولم يصل موقع بعد.")
-                else -> Position(point, actions)
+                else -> Position(point, ui.now, actions)
             }
         }
         val activity = ui.activity
@@ -249,27 +250,27 @@ private fun ChildDetails(ui: ParentUi, child: ChildStatus, actions: ParentAction
 }
 
 @Composable
-private fun SosCards(child: ChildStatus, busy: Boolean, actions: ParentActions) = child.openSos.forEach { sos ->
+private fun SosCards(child: ChildStatus, ui: ParentUi, actions: ParentActions) = child.openSos.forEach { sos ->
     Card(
         Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("${child.name} يطلب المساعدة", style = MaterialTheme.typography.titleLarge)
-            Text("أُرسل ${ago(sos.createdAt)}")
+            Text("أُرسل ${arabicAgo(sos.createdAt, ui.now)}")
             val point = sos.location
             val button = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = MaterialTheme.colorScheme.error)
             if (point == null) Text("لم يصل موقع مع الطلب.")
             else Button(onClick = { actions.openMap(point) }, colors = button) { Text("فتح موقعه على الخريطة") }
-            Button(onClick = { actions.acknowledge(sos.id) }, enabled = !busy, colors = button) { Text("شاهدت الطلب") }
+            Button(onClick = { actions.acknowledge(sos.id) }, enabled = !ui.busy, colors = button) { Text("شاهدت الطلب") }
         }
     }
 }
 
 @Composable
-private fun Position(point: GeoPoint, actions: ParentActions) {
+private fun Position(point: GeoPoint, now: Long, actions: ParentActions) {
     val accuracy = point.accuracyM?.let { "، بدقة ${it.toInt()} متر تقريباً" }.orEmpty()
-    Text("آخر موقع ${ago(point.recordedAt)}$accuracy")
+    Text("آخر موقع ${arabicAgo(point.recordedAt, now)}$accuracy")
     Text(
         "${point.latitude}, ${point.longitude}",
         style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
@@ -302,8 +303,9 @@ private fun Line(label: String, value: String) = Row(Modifier.fillMaxWidth(), Ar
 }
 
 @Composable
-private fun Message(text: String?) {
-    if (text != null) Text(text, color = MaterialTheme.colorScheme.error)
+private fun Message(notice: Notice?) {
+    if (notice == null) return
+    Text(notice.text, color = if (notice.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
 }
 
 @Composable
@@ -316,13 +318,11 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
     }
 }
 
-private fun ago(time: Long) = arabicAgo(time, System.currentTimeMillis())
-
-private fun status(child: ChildStatus): String {
+private fun status(child: ChildStatus, now: Long): String {
     val seen = child.lastSeenAt
     return when {
         !child.paired -> "بانتظار ربط الهاتف"
         seen == null -> "الهاتف مربوط"
-        else -> "آخر اتصال: ${ago(seen)}"
+        else -> "آخر اتصال: ${arabicAgo(seen, now)}"
     }
 }
