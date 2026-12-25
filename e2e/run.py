@@ -231,7 +231,12 @@ def alarm_sounds():
 
 
 def wait_alarm():
-    wait_until(alarm_sounds, 40, "no alarm")
+    try:
+        wait_until(alarm_sounds, 40, "no alarm")
+    except Failure as error:
+        dump = shell("dumpsys notification", check=False).splitlines()
+        muted = [line.strip() for line in dump if "disable_effects" in line][-5:]
+        raise Failure(f"{error}. Android's reasons to keep alerts quiet: {muted}") from None
 
 
 def call_state():
@@ -626,6 +631,7 @@ def story():
         finally:
             run("adb", "emu", "gsm", "cancel", CALLER)
         wait_until(lambda: call_state() == "0", 20, "the call did not end")
+        time.sleep(8)  # Android keeps alerts quiet until it has left the call behind.
 
     with step("The next check raises the alarm again, until the app is opened", required=False) as details:
         details.append(background_check())
