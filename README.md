@@ -1,17 +1,23 @@
 # Famliy
-Two visible Android apps: Child and Parent.
 
-## Child app
-- Location permission flow and SOS entry point.
-- Notification Listener permission: stores notification app package, timestamp and count only; it does not read message text, notification titles, OTPs or message bodies.
-- Usage Access permission: displays today's foreground duration per app through Android UsageStatsManager.
-- Both special permissions are explicitly enabled by the device user in Android Settings.
+مشروع Android يتكون من تطبيق الطفل وتطبيق ولي الأمر.
 
-## Backend status
-AWS authentication, device pairing, secure synchronization, alerts and schedules are not connected yet.
+## التطبيقات
+- `apps/child`: تطبيق الطفل الظاهر، مشاركة الموقع بموافقة الطفل، زر SOS، تقارير وقت استخدام التطبيقات.
+- `apps/parent`: لوحة ولي الأمر.
+
+## سياسة الإشعارات
+- WhatsApp (`com.whatsapp`)، Instagram (`com.instagram.android`) وTelegram (`org.telegram.messenger`): يحاول NotificationListenerService حفظ النص الظاهر في حقول الإشعار، العنوان، المحادثة، ورسائل MessagingStyle المتاحة.
+- بقية التطبيقات: اسم الحزمة، وقت الإشعار وعدده فقط، دون حفظ النص.
+- لا يمكن للتطبيق تجاوز إخفاء المعاينة، أو استعادة نص لم يرسله التطبيق إلى Android، أو تجاوز اقتطاع الإشعار.
+- يطلب Android من ولي الجهاز تفعيل Notification Access صراحة، ويظل تطبيق الطفل ظاهراً.
+
+## الحالة الحالية والقيود
+- تخزين أحداث الإشعارات محلي على جهاز الطفل (حد أقصى 500 حدث).
+- تقارير UsageStats محلية.
+- **لم تنفذ بعد مزامنة مشفرة إلى حساب ولي الأمر أو ربط الجهازين**؛ لذلك لوحة الوالد لا تعرض بيانات الطفل الحقيقية بعد.
+- الموقع وSOS يحتاجان API موثقاً ومصادقة.
+- لا توجد قراءة لمحتوى التطبيقات أو قواعد محادثاتها؛ المصدر الوحيد هو محتوى إشعارات Android المتاح.
 
 ## Build
-Android Studio, JDK 17, Android SDK 35.
-
-## Privacy
-The child app remains visible. No hidden operation, covert sensors, keylogging, message-body collection, or remote file harvesting.
+Android Studio، JDK 17، Android SDK 35.
