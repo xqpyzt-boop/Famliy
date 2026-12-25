@@ -1,7 +1,6 @@
 package com.famliy.child
 
 import android.app.Notification
-import android.app.RemoteInput
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -12,10 +11,18 @@ import org.json.JSONObject
  * Captures only user-visible notification content from the three explicitly selected
  * messaging apps. Other apps are metadata-only. Android/app redaction and truncation
  * remain authoritative; this cannot recover hidden or unavailable message text.
+ *
+ * Captured text stays on this phone. Only the per-app daily count leaves it, see [ChildSync].
  */
 class NotificationMetadataListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val pkg = sbn.packageName
+        // Not messages: this app's own notice, players and downloads, and the header Android
+        // adds when it groups several notifications.
+        val isGroupHeader = sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+        if (pkg == packageName || sbn.isOngoing || isGroupHeader) return
+        NotificationCounts.add(this, pkg)
+
         val isMessaging = pkg in messagingPackages
         val extras = sbn.notification.extras
         val prefs = getSharedPreferences("famliy_notification_store", MODE_PRIVATE)
@@ -35,11 +42,10 @@ class NotificationMetadataListener : NotificationListenerService() {
             event.put("countOnly", true)
         }
         old.put(event)
-        // Keep a bounded local history; sync to the parent's account is a separate backend task.
+        // Keep a bounded local history.
         val bounded = JSONArray()
         for (i in maxOf(0, old.length() - 500) until old.length()) bounded.put(old.getJSONObject(i))
-        prefs.edit().putString("events", bounded.toString()).putInt(pkg, prefs.getInt(pkg, 0) + 1)
-            .putLong(pkg + "_last_seen", sbn.postTime).apply()
+        prefs.edit().putString("events", bounded.toString()).apply()
     }
 
     private fun extractVisibleText(extras: Bundle): String {
