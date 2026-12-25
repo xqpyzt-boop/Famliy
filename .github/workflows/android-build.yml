@@ -1,4 +1,4 @@
-name: Android build
+name: Android build and emulator smoke test
 
 on:
   push:
@@ -11,8 +11,9 @@ permissions:
   contents: read
 
 jobs:
-  assemble:
+  build-and-emulator-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,9 +27,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK platform and build tools
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -36,6 +34,36 @@ jobs:
 
       - name: Build child and parent debug APKs
         run: gradle --no-daemon --stacktrace :apps:child:assembleDebug :apps:parent:assembleDebug
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Boot Android emulator and smoke-test both apps
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            set -euxo pipefail
+            adb install -r apps/child/build/outputs/apk/debug/child-debug.apk
+            adb install -r apps/parent/build/outputs/apk/debug/parent-debug.apk
+            adb shell am force-stop com.famliy.child || true
+            adb shell am force-stop com.famliy.parent || true
+            adb shell monkey -p com.famliy.child 1
+            sleep 8
+            adb shell dumpsys activity activities | grep -E 'com.famliy.child/.MainActivity|mResumedActivity'
+            adb logcat -d -t 3000 | grep -E 'FATAL EXCEPTION|AndroidRuntime' && exit 1 || true
+            adb shell monkey -p com.famliy.parent 1
+            sleep 8
+            adb shell dumpsys activity activities | grep -E 'com.famliy.parent/.MainActivity|mResumedActivity'
+            adb logcat -d -t 3000 | grep -E 'FATAL EXCEPTION|AndroidRuntime' && exit 1 || true
 
       - name: Upload APKs
         if: success()
