@@ -1,0 +1,328 @@
+package com.famliy.parent
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.famliy.shared.AppActivity
+import com.famliy.shared.ChildStatus
+import com.famliy.shared.GeoPoint
+import com.famliy.shared.arabicAgo
+import com.famliy.shared.arabicDuration
+import com.famliy.shared.normalizedPhone
+
+class ParentActions(
+    val signIn: (String, String) -> Unit,
+    val signUp: (String, String) -> Unit,
+    val signOut: () -> Unit,
+    val addChild: (String, String) -> Unit,
+    val select: (String?) -> Unit,
+    val createCode: (String) -> Unit,
+    val acknowledge: (String) -> Unit,
+    val removeChild: (String) -> Unit,
+    val openMap: (GeoPoint) -> Unit,
+    val allowNotifications: () -> Unit,
+)
+
+private const val MIN_PASSWORD = 8
+
+private val colors = lightColorScheme(
+    primary = Color(0xFF12615A),
+    onPrimary = Color.White,
+    background = Color(0xFFF4F8F7),
+    surface = Color(0xFFF4F8F7),
+    surfaceContainerHighest = Color.White,
+    error = Color(0xFFB3261E),
+)
+
+@Composable
+fun ParentApp(ui: ParentUi, canNotify: Boolean, actions: ParentActions) {
+    MaterialTheme(colorScheme = colors) {
+        // The interface is Arabic whatever language the phone is set to.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Surface(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()).safeDrawingPadding().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    val selected = ui.selected
+                    when {
+                        !ui.signedIn -> SignIn(ui, actions)
+                        selected != null -> ChildDetails(ui, selected, actions)
+                        else -> Children(ui, canNotify, actions)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SignIn(ui: ParentUi, actions: ParentActions) {
+    var email by rememberSaveable { mutableStateOf("") }
+    // Not saveable: a password must not be written into the saved screen state.
+    var password by remember { mutableStateOf("") }
+    Text("Famliy", style = MaterialTheme.typography.headlineLarge)
+    Text("لوحة ولي الأمر", style = MaterialTheme.typography.titleLarge)
+    if (!ui.configured) Text("لم تُربط هذه النسخة بالخادم بعد، لذلك لا يعمل تسجيل الدخول.", color = MaterialTheme.colorScheme.error)
+    OutlinedTextField(
+        value = email, onValueChange = { email = it }, label = { Text("البريد الإلكتروني") }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = password, onValueChange = { password = it }, label = { Text("كلمة المرور") }, singleLine = true,
+        supportingText = { Text("$MIN_PASSWORD أحرف على الأقل للحساب الجديد") },
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth(),
+    )
+    Message(ui.message)
+    val ready = !ui.busy && ui.configured && email.isNotBlank()
+    Button(onClick = { actions.signIn(email, password) }, enabled = ready && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+        Text(if (ui.busy) "لحظة…" else "تسجيل الدخول")
+    }
+    OutlinedButton(onClick = { actions.signUp(email, password) }, enabled = ready && password.length >= MIN_PASSWORD, modifier = Modifier.fillMaxWidth()) {
+        Text("إنشاء حساب جديد")
+    }
+}
+
+@Composable
+private fun Children(ui: ParentUi, canNotify: Boolean, actions: ParentActions) {
+    var adding by rememberSaveable { mutableStateOf(false) }
+    val children = ui.children
+    Text("أطفالي", style = MaterialTheme.typography.headlineSmall)
+    Message(ui.refreshError)
+    if (!canNotify) {
+        Section("تنبيهات SOS متوقفة") {
+            Text("اسمح بالإشعارات لتصلك طلبات المساعدة.")
+            Button(onClick = actions.allowNotifications) { Text("السماح بالإشعارات") }
+        }
+    }
+    when {
+        children == null -> Text(if (ui.refreshError == null) "جارٍ التحميل…" else "لم تُحمّل البيانات بعد.")
+        children.isEmpty() -> Text("لم تضف طفلاً بعد. أضف طفلاً للحصول على رمز ربط هاتفه.")
+        else -> children.forEach { child ->
+            SosCards(child, ui.busy, actions)
+            Section(child.name) {
+                Text(status(child))
+                Button(onClick = { actions.select(child.id) }) { Text("عرض التفاصيل") }
+            }
+        }
+    }
+    Message(ui.message)
+    if (adding) {
+        AddChild(ui.busy, onCancel = { adding = false }, onAdd = actions.addChild)
+    } else {
+        OutlinedButton(onClick = { adding = true }, enabled = children != null, modifier = Modifier.fillMaxWidth()) { Text("إضافة طفل") }
+    }
+    Text(
+        "عند إغلاق التطبيق قد يتأخر تنبيه SOS 15 دقيقة أو أكثر. الاتصال الهاتفي هو الأسرع دائماً.",
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    TextButton(onClick = actions.signOut) { Text("تسجيل الخروج (${ui.email})") }
+}
+
+@Composable
+private fun AddChild(busy: Boolean, onCancel: () -> Unit, onAdd: (String, String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var phone by rememberSaveable { mutableStateOf("") }
+    val phoneOk = phone.isBlank() || normalizedPhone(phone) != null
+    Section("إضافة طفل") {
+        OutlinedTextField(
+            value = name, onValueChange = { name = it.take(60) }, label = { Text("اسم الطفل") },
+            singleLine = true, modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = phone, onValueChange = { phone = it.take(24) }, label = { Text("رقم هاتفك أنت") }, singleLine = true,
+            isError = !phoneOk,
+            supportingText = { Text(if (phoneOk) "يتصل به طفلك عند الضغط على SOS" else "اكتب الرقم كاملاً، مثل +9647700000000") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onAdd(name, normalizedPhone(phone).orEmpty()) }, enabled = !busy && name.isNotBlank() && phoneOk) { Text("إضافة وإنشاء رمز") }
+            TextButton(onClick = onCancel) { Text("إلغاء") }
+        }
+    }
+}
+
+@Composable
+private fun ChildDetails(ui: ParentUi, child: ChildStatus, actions: ParentActions) {
+    var confirmRemoval by rememberSaveable { mutableStateOf(false) }
+    BackHandler { actions.select(null) }
+    TextButton(onClick = { actions.select(null) }) { Text("رجوع إلى القائمة") }
+    Text(child.name, style = MaterialTheme.typography.headlineSmall)
+    Text(status(child))
+    Message(ui.refreshError)
+    Message(ui.message)
+    SosCards(child, ui.busy, actions)
+
+    val code = ui.code
+    if (code != null) {
+        Section("رمز الاقتران") {
+            Text(
+                "${code.code.take(4)}-${code.code.drop(4)}",
+                style = MaterialTheme.typography.headlineLarge.copy(textDirection = TextDirection.Ltr),
+            )
+            Text("اكتبه في تطبيق Famliy Child على هاتف ${child.name}. يعمل مرة واحدة خلال 15 دقيقة.")
+        }
+    }
+
+    if (child.paired) {
+        Section("الموقع") {
+            val point = child.location
+            when {
+                !child.locationSharing -> Text("مشاركة الموقع متوقفة في هاتف ${child.name}.")
+                point == null -> Text("المشاركة مفعّلة، ولم يصل موقع بعد.")
+                else -> Position(point, actions)
+            }
+        }
+        val activity = ui.activity
+        Section("وقت الاستخدام اليوم") {
+            when {
+                !child.usageAccess -> Text("لم يُمنح إذن بيانات الاستخدام في هاتف ${child.name}.")
+                activity == null -> Text("جارٍ التحميل…")
+                else -> Usage(activity)
+            }
+        }
+        Section("عدد الإشعارات اليوم") {
+            when {
+                !child.notificationAccess -> Text("لم يُمنح إذن الإشعارات في هاتف ${child.name}.")
+                activity == null -> Text("جارٍ التحميل…")
+                else -> Notifications(activity)
+            }
+        }
+    }
+
+    OutlinedButton(onClick = { actions.createCode(child.id) }, enabled = !ui.busy, modifier = Modifier.fillMaxWidth()) {
+        Text(if (child.paired) "ربط هاتف آخر بدلاً من الحالي" else "إنشاء رمز جديد")
+    }
+    TextButton(onClick = { confirmRemoval = true }, enabled = !ui.busy) {
+        Text("حذف ${child.name} وكل بياناته", color = MaterialTheme.colorScheme.error)
+    }
+    if (confirmRemoval) {
+        AlertDialog(
+            onDismissRequest = { confirmRemoval = false },
+            title = { Text("حذف ${child.name}؟") },
+            text = { Text("تُحذف كل البيانات من الخادم ويُلغى ربط الهاتف. لا يمكن التراجع عن ذلك.") },
+            confirmButton = {
+                TextButton(onClick = { confirmRemoval = false; actions.removeChild(child.id) }) {
+                    Text("حذف", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmRemoval = false }) { Text("إلغاء") } },
+        )
+    }
+}
+
+@Composable
+private fun SosCards(child: ChildStatus, busy: Boolean, actions: ParentActions) = child.openSos.forEach { sos ->
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${child.name} يطلب المساعدة", style = MaterialTheme.typography.titleLarge)
+            Text("أُرسل ${ago(sos.createdAt)}")
+            val point = sos.location
+            val button = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = MaterialTheme.colorScheme.error)
+            if (point == null) Text("لم يصل موقع مع الطلب.")
+            else Button(onClick = { actions.openMap(point) }, colors = button) { Text("فتح موقعه على الخريطة") }
+            Button(onClick = { actions.acknowledge(sos.id) }, enabled = !busy, colors = button) { Text("شاهدت الطلب") }
+        }
+    }
+}
+
+@Composable
+private fun Position(point: GeoPoint, actions: ParentActions) {
+    val accuracy = point.accuracyM?.let { "، بدقة ${it.toInt()} متر تقريباً" }.orEmpty()
+    Text("آخر موقع ${ago(point.recordedAt)}$accuracy")
+    Text(
+        "${point.latitude}, ${point.longitude}",
+        style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+    )
+    Button(onClick = { actions.openMap(point) }) { Text("فتح على الخريطة") }
+}
+
+@Composable
+private fun Usage(activity: List<AppActivity>) {
+    val used = activity.filter { it.minutes > 0 }.sortedByDescending { it.minutes }
+    if (used.isEmpty()) {
+        Text("لا يوجد استخدام يُذكر اليوم.")
+        return
+    }
+    Text("المجموع: ${arabicDuration(used.sumOf { it.minutes })}")
+    used.take(15).forEach { Line(it.label, arabicDuration(it.minutes)) }
+}
+
+@Composable
+private fun Notifications(activity: List<AppActivity>) {
+    val apps = activity.filter { it.notifications > 0 }.sortedByDescending { it.notifications }
+    if (apps.isEmpty()) Text("لا توجد إشعارات اليوم.")
+    apps.take(15).forEach { Line(it.label, it.notifications.toString()) }
+}
+
+@Composable
+private fun Line(label: String, value: String) = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+    Text(label, Modifier.weight(1f))
+    Text(value)
+}
+
+@Composable
+private fun Message(text: String?) {
+    if (text != null) Text(text, color = MaterialTheme.colorScheme.error)
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
+    }
+}
+
+private fun ago(time: Long) = arabicAgo(time, System.currentTimeMillis())
+
+private fun status(child: ChildStatus): String {
+    val seen = child.lastSeenAt
+    return when {
+        !child.paired -> "بانتظار ربط الهاتف"
+        seen == null -> "الهاتف مربوط"
+        else -> "آخر اتصال: ${ago(seen)}"
+    }
+}
