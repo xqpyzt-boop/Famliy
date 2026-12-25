@@ -21,6 +21,7 @@ BUILD = ROOT / "e2e" / "build"
 CHILD, PARENT = "com.famliy.child", "com.famliy.parent"
 DATABASE, PORT = "famliy_e2e", "8443"
 LATITUDE, LONGITUDE = "33.3152", "44.3661"
+CALLER = "5550100"
 DUMP = "/data/local/tmp/e2e.xml"
 
 report = []  # (passed, title, detail)
@@ -200,6 +201,34 @@ def notifications(package):
         for title in [re.search(r"android\.title=String \((.*)\)", record)]
         if title
     ]
+
+
+def alarm_sounds():
+    """Whether Android is playing an alarm sound. It says so even where there is no loudspeaker."""
+    return re.search(r"AudioPlaybackConfiguration[^\n]*state:started[^\n]*USAGE_ALARM", shell("dumpsys audio", check=False)) is not None
+
+
+def call_state():
+    """0 without a call, 1 while the phone rings, 2 during a call."""
+    return max(re.findall(r"mCallState=(\d)", shell("dumpsys telephony.registry", check=False)), default="unknown")
+
+
+def wait_until(condition, seconds, problem):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > deadline:
+            raise Failure(problem)
+        time.sleep(0.5)
+
+
+def background_check():
+    """Makes the parent's periodic check due by moving the phone's clock, and lets Android run it."""
+    shell(f"settings put global auto_time 0; su 0 date @{int(shell('date +%s')) + 16 * 60}")
+    jobs = set(re.findall(rf"JOB \S*/(\d+): [^\n]*{re.escape(PARENT)}/androidx", shell("dumpsys jobscheduler")))
+    if not jobs:
+        raise Failure("no check is scheduled")
+    for job in jobs:
+        shell(f"cmd jobscheduler run -f -n androidx.work.systemjobscheduler {PARENT} {job}", check=False)
 
 
 # ---------------------------------------------------------------- what reached the server
@@ -530,7 +559,44 @@ def story():
             if not re.search(rf"JOB [^\n]*{re.escape(package)}/androidx", jobs):
                 raise Failure(f"no job is scheduled for {package}")
 
+    # Nobody has opened the parent's app since the last SOS.
+    with step("With the app closed and the phone silent, the background check raises an alarm", required=False):
+        shell("cmd audio set-ringer-mode SILENT; input keyevent 3")
+        if shell("settings get global mode_ringer").strip() != "0":
+            raise Failure("the phone did not become silent")
+        if notifications(PARENT) or alarm_sounds():
+            raise Failure("the parent was alerted before the check")
+        background_check()
+        wait_until(alarm_sounds, 40, "no alarm")
+        if notifications(PARENT) != ["Ahmed يطلب المساعدة"]:
+            raise Failure(f"the shade has {notifications(PARENT)}")
+
+    with step("Answering a call ends the alarm but keeps the alert", required=False):
+        run("adb", "emu", "gsm", "call", CALLER)
+        wait_until(lambda: call_state() == "1", 20, "the call did not arrive")
+        if not alarm_sounds():
+            raise Failure("the alarm ended before the call was answered")
+        shell("input keyevent 5")
+        wait_until(lambda: call_state() == "2", 20, "the call was not answered")
+        wait_until(lambda: not alarm_sounds(), 10, "the alarm goes on during the call")
+        if notifications(PARENT) != ["Ahmed يطلب المساعدة"]:
+            raise Failure(f"the shade has {notifications(PARENT)}")
+        run("adb", "emu", "gsm", "cancel", CALLER)
+        wait_until(lambda: call_state() == "0", 20, "the call did not end")
+
+    with step("The next check raises the alarm again, until the app is opened", required=False):
+        background_check()
+        wait_until(alarm_sounds, 40, "no alarm")
+        open_app(PARENT)
+        wait_until(lambda: not alarm_sounds(), 10, "the alarm goes on although the app is open")
+        time.sleep(20)  # Long enough for the open app to look at the server again.
+        if alarm_sounds():
+            raise Failure("the alarm came back while the app was open")
+        if notifications(PARENT) != ["Ahmed يطلب المساعدة"]:
+            raise Failure(f"the shade has {notifications(PARENT)}")
+
     with step("Removing the child erases everything and frees the phone"):
+        shell(f"su 0 date @{int(time.time())}; settings put global auto_time 1; cmd audio set-ringer-mode NORMAL", check=False)
         open_app(PARENT)
         tap(re.compile("^حذف Ahmed"))
         tap("حذف", scroll=False)
