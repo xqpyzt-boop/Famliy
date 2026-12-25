@@ -5,7 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
@@ -25,21 +25,28 @@ private fun ParentHome() {
             ElevatedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text("حالة جهاز الطفل")
-                    Text("بانتظار ربط جهاز الطفل بالخادم")
+                    Text("بانتظار ربط جهاز الطفل بحساب ولي الأمر")
                 }
             }
             ElevatedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("الموقع و SOS")
-                    Text("ستظهر آخر مشاركة موقع وطلبات المساعدة هنا بعد ربط الحسابين.")
+                    Text("إشعارات واتساب وإنستغرام وتلغرام")
+                    Text("ستظهر معاينات الإشعارات التي أتاحها Android بعد تنفيذ الاقتران والمزامنة المشفرة.")
                 }
             }
             ElevatedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("التقارير وأوقات الاستخدام")
-                    Text("تقارير نشاط التطبيقات وإعداد الجداول ستُفعّل بعد بناء واجهة API.")
+                    Text("بقية التطبيقات")
+                    Text("بيانات وصفية فقط: التطبيق ووقت الإشعار وعدده.")
                 }
             }
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("الموقع و SOS ووقت الاستخدام")
+                    Text("تظهر التقارير بعد ربط الجهازين بخادم Famliy.")
+                }
+            }
+            Text("هذه نسخة واجهة أولية؛ لا تعرض بيانات حقيقية قبل إعداد الخادم وربط الجهازين.")
         }
     }
 }
