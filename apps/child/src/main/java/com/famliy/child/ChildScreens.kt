@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.LayoutDirection
@@ -47,6 +48,7 @@ class ChildActions(
     val setSharing: (Boolean) -> Unit,
     val allowSosLocation: () -> Unit,
     val allowBackgroundLocation: () -> Unit,
+    val allowBackgroundWork: () -> Unit,
     val notificationSettings: () -> Unit,
     val usageSettings: () -> Unit,
 )
@@ -81,6 +83,7 @@ fun ChildApp(ui: ChildUi, busy: Boolean, message: String?, actions: ChildActions
 @Composable
 private fun Pairing(busy: Boolean, message: String?, actions: ChildActions) {
     var code by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
     Text("ربط هذا الهاتف بولي أمرك", style = MaterialTheme.typography.headlineSmall)
     Text("اطلب من ولي أمرك إنشاء رمز في تطبيق Famliy Parent، ثم اكتبه هنا.")
     WhatIsShared()
@@ -93,7 +96,14 @@ private fun Pairing(busy: Boolean, message: String?, actions: ChildActions) {
         modifier = Modifier.fillMaxWidth(),
     )
     ErrorText(message)
-    Button(onClick = { actions.pair(code) }, enabled = !busy && code.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+    Button(
+        onClick = {
+            focus.clearFocus() // Closes the keyboard, which would hide the answer.
+            actions.pair(code)
+        },
+        enabled = !busy && code.isNotBlank(),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Text(if (busy) "جارٍ الربط…" else "ربط الهاتف")
     }
 }
@@ -114,6 +124,13 @@ private fun ColumnScope.Home(ui: ChildUi, busy: Boolean, message: String?, actio
     }
     if (ui.parentPhone != null) {
         OutlinedButton(onClick = actions.callParent, modifier = Modifier.fillMaxWidth()) { Text("اتصل بولي الأمر") }
+    }
+
+    if (!ui.runsInBackground) {
+        Section("العمل في الخلفية") {
+            Text("من دون هذا الإذن قد يؤخر Android الإرسال ساعات عندما يكون التطبيق مغلقاً.")
+            Button(onClick = actions.allowBackgroundWork) { Text("السماح بالعمل في الخلفية") }
+        }
     }
 
     Section("مشاركة موقعي") {

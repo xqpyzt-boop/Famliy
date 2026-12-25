@@ -13,6 +13,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
@@ -37,6 +38,10 @@ class DeviceReader(context: Context) {
     val hasBackgroundLocation: Boolean
         get() = hasLocation &&
             (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+
+    /** Whether Android lets the app's jobs run on time although the app is seldom opened. */
+    val runsInBackground: Boolean
+        get() = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(context.packageName)
 
     val hasNotificationAccess: Boolean
         get() {

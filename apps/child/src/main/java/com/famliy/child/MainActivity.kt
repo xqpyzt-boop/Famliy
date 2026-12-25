@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
                     setSharing = ::setSharing,
                     allowSosLocation = { sosPermission.launch(locationPermissions) },
                     allowBackgroundLocation = ::allowBackgroundLocation,
+                    allowBackgroundWork = ::allowBackgroundWork,
                     notificationSettings = { openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
                     usageSettings = { openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS) },
                 ),
@@ -110,6 +111,16 @@ class MainActivity : ComponentActivity() {
 
     private fun allowBackgroundLocation() {
         if (Build.VERSION.SDK_INT >= 29) backgroundPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    }
+
+    private fun allowBackgroundWork() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null)),
+            )
+        } catch (_: ActivityNotFoundException) {
+            openSettings(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        }
     }
 
     private fun openSettings(action: String) {
