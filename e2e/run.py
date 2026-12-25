@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Drives both apps on a running emulator through their whole story, the way two people would.
 
-Sign up, pair, share the position, press SOS with and without a connection, answer it, and remove
-the child. The server is e2e/server.py, and what reached it is checked in its database.
+Sign up, pair, share the position, press SOS with and without a connection, be alerted on a silent
+phone, and remove the child. The server is e2e/server.py, and what reached it is checked in its
+database.
 
 Needs the "e2e" builds of both apps and a PostgreSQL server on which the current user may create
 databases. Run: python3 e2e/run.py
@@ -37,7 +38,7 @@ def run(*command, check=True, timeout=120, **options):
         command, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, **options
     )
     if check and result.returncode:
-        raise Failure(f"{' '.join(command)}\n{result.stdout}{result.stderr}")
+        raise Failure(f"{' '.join(command)}\n{(result.stdout + result.stderr)[-1500:]}")
     return result.stdout
 
 
@@ -203,9 +204,26 @@ def notifications(package):
     ]
 
 
+def silence_phone():
+    # The second command is for versions of Android that do not know the first.
+    shell("cmd audio set-ringer-mode SILENT; cmd media_session volume --stream 2 --set 0", check=False)
+    mode = re.search(r"mode \(internal\) = (\w+)", shell("dumpsys audio", check=False))
+    if mode is None or mode[1] == "NORMAL":
+        raise Failure(f"the phone did not become silent: {mode and mode[0]}")
+    return mode[1]
+
+
+def sounds():
+    """The sounds that Android is playing. It lists them even where there is no loudspeaker."""
+    return re.findall(r"AudioPlaybackConfiguration[^\n]*state:started[^\n]*", shell("dumpsys audio", check=False))
+
+
 def alarm_sounds():
-    """Whether Android is playing an alarm sound. It says so even where there is no loudspeaker."""
-    return re.search(r"AudioPlaybackConfiguration[^\n]*state:started[^\n]*USAGE_ALARM", shell("dumpsys audio", check=False)) is not None
+    return any("USAGE_ALARM" in sound for sound in sounds())
+
+
+def wait_alarm():
+    wait_until(alarm_sounds, 40, "no alarm")
 
 
 def call_state():
@@ -217,18 +235,21 @@ def wait_until(condition, seconds, problem):
     deadline = time.monotonic() + seconds
     while not condition():
         if time.monotonic() > deadline:
-            raise Failure(problem)
+            raise Failure(f"{problem}. Playing: {sounds()}. Calls: {call_state()}. In front: {front_app()}")
         time.sleep(0.5)
 
 
 def background_check():
     """Makes the parent's periodic check due by moving the phone's clock, and lets Android run it."""
     shell(f"settings put global auto_time 0; su 0 date @{int(shell('date +%s')) + 16 * 60}")
-    jobs = set(re.findall(rf"JOB \S*/(\d+): [^\n]*{re.escape(PARENT)}/androidx", shell("dumpsys jobscheduler")))
+    listed = shell(f"dumpsys jobscheduler {PARENT}", check=False)
+    jobs = sorted(set(re.findall(rf"JOB \S*/(\d+): [^\n]*{re.escape(PARENT)}/androidx", listed)))
     if not jobs:
-        raise Failure("no check is scheduled")
-    for job in jobs:
-        shell(f"cmd jobscheduler run -f -n androidx.work.systemjobscheduler {PARENT} {job}", check=False)
+        raise Failure(f"no check is scheduled: {listed[-1500:]}")
+    return "; ".join(
+        f"job {job}: " + shell(f"cmd jobscheduler run -f -n androidx.work.systemjobscheduler {PARENT} {job} 2>&1", check=False).strip()
+        for job in jobs
+    )
 
 
 # ---------------------------------------------------------------- what reached the server
@@ -560,33 +581,34 @@ def story():
                 raise Failure(f"no job is scheduled for {package}")
 
     # Nobody has opened the parent's app since the last SOS.
-    with step("With the app closed and the phone silent, the background check raises an alarm", required=False):
-        shell("cmd audio set-ringer-mode SILENT; input keyevent 3")
-        if shell("settings get global mode_ringer").strip() != "0":
-            raise Failure("the phone did not become silent")
+    with step("With the app closed and the phone silent, the background check raises an alarm", required=False) as details:
+        shell("input keyevent 3")
+        details.append(f"ringer {silence_phone()}")
         if notifications(PARENT) or alarm_sounds():
             raise Failure("the parent was alerted before the check")
-        background_check()
-        wait_until(alarm_sounds, 40, "no alarm")
+        details.append(background_check())
+        wait_alarm()
         if notifications(PARENT) != ["Ahmed يطلب المساعدة"]:
             raise Failure(f"the shade has {notifications(PARENT)}")
 
     with step("Answering a call ends the alarm but keeps the alert", required=False):
         run("adb", "emu", "gsm", "call", CALLER)
-        wait_until(lambda: call_state() == "1", 20, "the call did not arrive")
-        if not alarm_sounds():
-            raise Failure("the alarm ended before the call was answered")
-        shell("input keyevent 5")
-        wait_until(lambda: call_state() == "2", 20, "the call was not answered")
-        wait_until(lambda: not alarm_sounds(), 10, "the alarm goes on during the call")
-        if notifications(PARENT) != ["Ahmed يطلب المساعدة"]:
-            raise Failure(f"the shade has {notifications(PARENT)}")
-        run("adb", "emu", "gsm", "cancel", CALLER)
+        try:
+            wait_until(lambda: call_state() == "1", 20, "the call did not arrive")
+            if not alarm_sounds():
+                raise Failure("there was no alarm when the call arrived")
+            shell("input keyevent 5")
+            wait_until(lambda: call_state() == "2", 20, "the call was not answered")
+            wait_until(lambda: not alarm_sounds(), 10, "the alarm goes on during the call")
+            if notifications(PARENT) != ["Ahmed يطلب المساعدة"]:
+                raise Failure(f"the shade has {notifications(PARENT)}")
+        finally:
+            run("adb", "emu", "gsm", "cancel", CALLER)
         wait_until(lambda: call_state() == "0", 20, "the call did not end")
 
-    with step("The next check raises the alarm again, until the app is opened", required=False):
-        background_check()
-        wait_until(alarm_sounds, 40, "no alarm")
+    with step("The next check raises the alarm again, until the app is opened", required=False) as details:
+        details.append(background_check())
+        wait_alarm()
         open_app(PARENT)
         wait_until(lambda: not alarm_sounds(), 10, "the alarm goes on although the app is open")
         time.sleep(20)  # Long enough for the open app to look at the server again.
